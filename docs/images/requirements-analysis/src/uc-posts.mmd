@@ -1,0 +1,10 @@
+flowchart LR
+    Owner["UT-01 İTÜ member<br/>(post owner)"]
+    Scheduler["UT-03 System scheduler"]
+    subgraph System["CampusMatcher — activity posts"]
+        UC04(["UC-04 Create activity post"])
+        UC05(["UC-05 Manage own posts"])
+        UC14(["UC-14 Delete the day's activities"])
+    end
+    Owner --- UC04 & UC05
+    Scheduler --- UC14
