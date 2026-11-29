@@ -4,22 +4,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database.models.catalog import Category, Venue
-from app.database.session import SessionLocal
+from app.notifications.dependencies import get_db
 
 router = APIRouter(
     prefix="/venues",
     tags=["Venues"],
 )
-
-
-def get_db():
-    db = SessionLocal()
-
-    try:
-        yield db
-    finally:
-        db.close()
-
 
 @router.get("/")
 def get_venues(
