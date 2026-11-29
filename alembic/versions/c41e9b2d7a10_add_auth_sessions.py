@@ -1,7 +1,7 @@
 """Add auth_sessions table (WBS-2.2)
 
 Revision ID: c41e9b2d7a10
-Revises: a7f1c252278a
+Revises: c06ba3508c86
 Create Date: 2026-11-28 12:00:00
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = 'c41e9b2d7a10'
-down_revision: str | Sequence[str] | None = 'a7f1c252278a'
+down_revision: str | Sequence[str] | None = 'c06ba3508c86'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
