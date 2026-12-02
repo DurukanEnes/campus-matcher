@@ -14,7 +14,15 @@ from app.auth import service as auth_service
 from app.auth.passwords import hash_password
 from app.database.base import Base
 from app.database.dependencies import get_db
-from app.database.models import AuthSession, PushToken, User
+from app.database.models import (
+    ActivityPost,
+    AuthSession,
+    Block,
+    Category,
+    PushToken,
+    User,
+    Venue,
+)
 from app.main import app
 
 DEFAULT_PASSWORD = "campus123"
@@ -30,7 +38,15 @@ def db():
     # Only the tables these tests need (other models use PostgreSQL types).
     Base.metadata.create_all(
         engine,
-        tables=[User.__table__, PushToken.__table__, AuthSession.__table__],
+        tables=[
+            User.__table__,
+            PushToken.__table__,
+            AuthSession.__table__,
+            Category.__table__,
+            Venue.__table__,
+            ActivityPost.__table__,
+            Block.__table__,
+        ],
     )
     session = sessionmaker(bind=engine, autoflush=False)()
     yield session
