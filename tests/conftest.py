@@ -6,7 +6,7 @@ os.environ.setdefault("BCRYPT_ROUNDS", "4")
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -14,7 +14,19 @@ from app.auth import service as auth_service
 from app.auth.passwords import hash_password
 from app.database.base import Base
 from app.database.dependencies import get_db
-from app.database.models import AuthSession, PushToken, User
+from app.database.models import (
+    ActivityPost,
+    AuthSession,
+    Category,
+    Chat,
+    JoinRequest,
+    Match,
+    Message,
+    PushToken,
+    Report,
+    User,
+    Venue,
+)
 from app.main import app
 
 DEFAULT_PASSWORD = "campus123"
@@ -27,10 +39,32 @@ def db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    # SQLite ignores foreign keys by default; the cascades (post -> request ->
+    # match -> chat -> message) must work as they do on PostgreSQL.
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(connection, _record):
+        connection.execute("PRAGMA foreign_keys=ON")
+
     # Only the tables these tests need (other models use PostgreSQL types).
     Base.metadata.create_all(
         engine,
-        tables=[User.__table__, PushToken.__table__, AuthSession.__table__],
+        tables=[
+            model.__table__
+            for model in (
+                User,
+                PushToken,
+                AuthSession,
+                Category,
+                Venue,
+                ActivityPost,
+                JoinRequest,
+                Match,
+                Chat,
+                Message,
+                Report,
+            )
+        ],
     )
     session = sessionmaker(bind=engine, autoflush=False)()
     yield session
@@ -76,3 +110,21 @@ def auth_headers(db):
         return {"Authorization": f"Bearer {issued.access_token}"}
 
     return _headers
+
+
+@pytest.fixture
+def make_venue(db):
+    """Creates a category (reused by name) and a venue in it."""
+
+    def _make(category="Library", name="Mustafa İnan Library"):
+        category_row = db.query(Category).filter_by(name=category).one_or_none()
+        if category_row is None:
+            category_row = Category(name=category)
+            db.add(category_row)
+            db.flush()
+        venue = Venue(name=name, category_id=category_row.id)
+        db.add(venue)
+        db.commit()
+        return venue
+
+    return _make

@@ -1,12 +1,31 @@
 
+import asyncio
+from contextlib import asynccontextmanager, suppress
+
 from fastapi import FastAPI
 
+from app.activities import cleanup
+from app.activities.router import router as activities_router
 from app.auth.router import router as auth_router
 from app.notifications.router import router as notifications_router
 from app.routers.venues import router as venues_router
 
-app = FastAPI(title="CampusMatcher API")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # End-of-day deletion (WBS-4.2): catches up at start, then runs at 23:59.
+    task = asyncio.create_task(cleanup.run_forever())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="CampusMatcher API", lifespan=lifespan)
 app.include_router(auth_router)
+app.include_router(activities_router)
 app.include_router(notifications_router)
 app.include_router(venues_router)
 
