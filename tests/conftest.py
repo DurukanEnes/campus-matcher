@@ -3,19 +3,47 @@ import os
 # Test settings; set before any app module reads them.
 os.environ.setdefault("JWT_SECRET", "test-secret-" + "x" * 32)
 os.environ.setdefault("BCRYPT_ROUNDS", "4")
+os.environ["EMAIL_BACKEND"] = "console"  # tests never send real e-mail
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import MetaData, create_engine
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.auth import mailer
 from app.auth import service as auth_service
 from app.auth.passwords import hash_password
-from app.database.base import Base
 from app.database.dependencies import get_db
-from app.database.models import AuthSession, PushToken, User
+from app.database.models import (
+    AuthSession,
+    EmailVerification,
+    PushToken,
+    User,
+    UserProfile,
+)
 from app.main import app
+
+TEST_TABLES = [User, UserProfile, PushToken, AuthSession, EmailVerification]
+
+
+@compiles(JSONB, "sqlite")
+def _jsonb_on_sqlite(type_, compiler, **kw):
+    return "JSON"
+
+
+def _sqlite_metadata() -> MetaData:
+    """A copy of the test tables without PostgreSQL-only defaults such as
+    '[]'::jsonb; the app always sends those values itself."""
+    metadata = MetaData()
+    for model in TEST_TABLES:
+        table = model.__table__.to_metadata(metadata)
+        for column in table.columns:
+            if column.server_default is not None and "::" in str(column.server_default.arg):
+                column.server_default = None
+    return metadata
 
 DEFAULT_PASSWORD = "campus123"
 
@@ -28,10 +56,7 @@ def db():
         poolclass=StaticPool,
     )
     # Only the tables these tests need (other models use PostgreSQL types).
-    Base.metadata.create_all(
-        engine,
-        tables=[User.__table__, PushToken.__table__, AuthSession.__table__],
-    )
+    _sqlite_metadata().create_all(engine)
     session = sessionmaker(bind=engine, autoflush=False)()
     yield session
     session.close()
@@ -52,6 +77,7 @@ def make_user(db):
         password=DEFAULT_PASSWORD,
         role="USER",
         status="ACTIVE",
+        display_name="Test User",
     ):
         user = User(
             email=email,
@@ -61,10 +87,31 @@ def make_user(db):
             status=status,
         )
         db.add(user)
+        db.flush()
+        db.add(
+            UserProfile(
+                user_id=user.id,
+                full_name=display_name,
+                interests=[],
+                activity_preferences={},
+            )
+        )
         db.commit()
         return user
 
     return _make
+
+
+@pytest.fixture
+def outbox(monkeypatch):
+    """Collects the codes that would be e-mailed: a list of (address, code)."""
+    sent = []
+    monkeypatch.setattr(
+        mailer,
+        "send_verification_code",
+        lambda to, code, minutes_valid: sent.append((to, code)),
+    )
+    return sent
 
 
 @pytest.fixture
