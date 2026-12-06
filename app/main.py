@@ -3,11 +3,13 @@ from fastapi import FastAPI
 
 from app.auth.router import router as auth_router
 from app.notifications.router import router as notifications_router
+from app.routers.join_requests import router as join_requests_router
 from app.routers.venues import router as venues_router
 
 app = FastAPI(title="CampusMatcher API")
 app.include_router(auth_router)
 app.include_router(notifications_router)
+app.include_router(join_requests_router)
 app.include_router(venues_router)
 
 
