@@ -81,6 +81,13 @@ class User(Base):
         onupdate=func.now(),
     )
 
+    # Read-only view of the profile (display name); written through UserProfile.
+    profile: Mapped["UserProfile | None"] = relationship(viewonly=True, uselist=False)
+
+    @property
+    def display_name(self) -> str | None:
+        return self.profile.full_name if self.profile else None
+
 
 class UserProfile(Base):
     __tablename__ = "user_profiles"

@@ -44,6 +44,7 @@ def test_login_returns_tokens_and_user(client, make_user):
     assert body["user"] == {
         "id": user.id,
         "email": "user@itu.edu.tr",
+        "display_name": "Test User",
         "role": "USER",
         "account_type": "STUDENT",
     }
