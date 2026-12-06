@@ -1,0 +1,16 @@
+flowchart LR
+    M["Member"]
+    A["Administrator"]
+    E["E-mail service"]
+    F["Push notification service (FCM)"]
+    C["Clock / scheduler"]
+    S(("0<br/>CampusMatcher<br/>system"))
+    M -->|"registration data, credentials,<br/>profile, post details, filters,<br/>join requests, decisions, messages,<br/>block and report data"| S
+    S -->|"session token, feed, post lists,<br/>request status, chat messages,<br/>error messages"| M
+    A -->|"report decisions, suspensions"| S
+    S -->|"open reports with evidence"| A
+    S -->|"verification and reset codes"| E
+    E -->|"code e-mail"| M
+    S -->|"notification payloads"| F
+    F -->|"push notifications"| M
+    C -->|"23:59 trigger"| S
