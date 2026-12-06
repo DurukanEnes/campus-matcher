@@ -18,15 +18,29 @@ from app.auth import service as auth_service
 from app.auth.passwords import hash_password
 from app.database.dependencies import get_db
 from app.database.models import (
+    ActivityPost,
     AuthSession,
+    Block,
+    Category,
     EmailVerification,
     PushToken,
     User,
     UserProfile,
+    Venue,
 )
 from app.main import app
 
-TEST_TABLES = [User, UserProfile, PushToken, AuthSession, EmailVerification]
+TEST_TABLES = [
+    User,
+    UserProfile,
+    PushToken,
+    AuthSession,
+    EmailVerification,
+    Category,
+    Venue,
+    ActivityPost,
+    Block,
+]
 
 
 @compiles(JSONB, "sqlite")
