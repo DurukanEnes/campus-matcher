@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from app.activities import cleanup
 from app.activities.router import router as activity_crud_router
 from app.auth.router import router as auth_router
+from app.chat.router import router as chat_router
 from app.notifications.router import router as notifications_router
 from app.profiles.router import router as profiles_router
 from app.routers.activities import router as activities_router
@@ -32,6 +33,7 @@ app.include_router(notifications_router)
 app.include_router(activities_router)
 app.include_router(profiles_router)
 app.include_router(join_requests_router)
+app.include_router(chat_router)
 app.include_router(venues_router)
 
 

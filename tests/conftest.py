@@ -1,4 +1,6 @@
 import os
+from datetime import date, time
+from types import SimpleNamespace
 
 # Test settings; set before any app module reads them.
 os.environ.setdefault("JWT_SECRET", "test-secret-" + "x" * 32)
@@ -170,5 +172,53 @@ def make_venue(db):
         db.add(venue)
         db.commit()
         return venue
+
+    return _make
+
+
+@pytest.fixture
+def make_chat(db, make_user, make_venue):
+    """An accepted match with its chat, as the accept endpoint of WBS-5.2 leaves it:
+    the first message is the join request message of the requester."""
+
+    def _make(
+        owner_email="owner@itu.edu.tr",
+        requester_email="requester@itu.edu.tr",
+        planned_date=None,
+        request_message="Can I join you?",
+    ):
+        owner = make_user(email=owner_email, display_name="Owner")
+        requester = make_user(email=requester_email, display_name="Requester")
+        venue = db.query(Venue).first() or make_venue()
+        post = ActivityPost(
+            owner_id=owner.id,
+            category_id=venue.category_id,
+            venue_id=venue.id,
+            planned_date=planned_date or date.today(),
+            start_time=time(10, 0),
+            end_time=time(11, 0),
+            status="MATCHED",
+        )
+        db.add(post)
+        db.flush()
+        request = JoinRequest(
+            activity_id=post.id,
+            requester_id=requester.id,
+            request_message=request_message,
+            status="ACCEPTED",
+        )
+        db.add(request)
+        db.flush()
+        match = Match(activity_id=post.id, join_request_id=request.id)
+        db.add(match)
+        db.flush()
+        chat = Chat(match_id=match.id)
+        db.add(chat)
+        db.flush()
+        db.add(Message(chat_id=chat.id, sender_id=requester.id, content=request_message))
+        db.commit()
+        return SimpleNamespace(
+            owner=owner, requester=requester, post=post, match=match, chat=chat
+        )
 
     return _make
