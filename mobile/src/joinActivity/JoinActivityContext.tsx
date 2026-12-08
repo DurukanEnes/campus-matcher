@@ -46,6 +46,10 @@ export type JoinActivityApi = {
   loadIncoming: () => void;
   /** Accepts or declines a request; resolves with an error message, or null on success. */
   respond: (requestId: string, accept: boolean) => Promise<string | null>;
+  /** After a block (FR-20): the member's posts and requests disappear at once. */
+  hideMember: (memberId: string) => void;
+  /** Loads the feed again with the current filters, e.g. after an unblock. */
+  refreshFeed: () => void;
 };
 
 const JoinActivityContext = createContext<JoinActivityApi | null>(null);
@@ -71,6 +75,8 @@ export function JoinActivityProvider({
   const nextCursor = useRef<string | null>(null);
   const feedLoad = useRef(0);
   const inboxLoad = useRef(0);
+  const activitiesRef = useRef(activities);
+  activitiesRef.current = activities;
   const nowRef = useRef(now);
   nowRef.current = now;
 
@@ -217,6 +223,29 @@ export function JoinActivityProvider({
     [loadIncoming, service],
   );
 
+  const hideMember = useCallback((memberId: string) => {
+    setFeed((current) => ({ ...current, items: current.items.filter((item) => item.hostId !== memberId) }));
+    setIncoming((current) => ({
+      ...current,
+      requests: current.requests.filter((request) => request.requesterId !== memberId),
+    }));
+    const blocked = Object.values(activitiesRef.current).filter((item) => item.hostId === memberId);
+    setOutcomes((current) => {
+      const next = { ...current };
+      for (const item of blocked) next[item.id] = "blocked";
+      return next;
+    });
+  }, []);
+
+  const refreshFeed = useCallback(() => {
+    setOutcomes((current) => {
+      const next: Record<string, SendRequestResult> = {};
+      for (const [id, outcome] of Object.entries(current)) if (outcome !== "blocked") next[id] = outcome;
+      return next;
+    });
+    loadFeed(feedQuery.current);
+  }, [loadFeed]);
+
   const value = useMemo<JoinActivityApi>(
     () => ({
       meId,
@@ -231,8 +260,10 @@ export function JoinActivityProvider({
       sendRequest,
       loadIncoming,
       respond,
+      hideMember,
+      refreshFeed,
     }),
-    [activities, feed, incoming, loadActivity, loadFeed, loadIncoming, loadMoreFeed, meId, outcomes, respond, sendRequest, sent],
+    [activities, feed, hideMember, incoming, loadActivity, loadFeed, loadIncoming, loadMoreFeed, meId, outcomes, refreshFeed, respond, sendRequest, sent],
   );
   return <JoinActivityContext.Provider value={value}>{children}</JoinActivityContext.Provider>;
 }
