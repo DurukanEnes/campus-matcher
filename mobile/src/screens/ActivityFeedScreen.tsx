@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import ActivityCard from "../components/ActivityCard";
-import { Chip, Page, PageHeader, SectionTitle } from "../components/DesignSystem";
+import { Button, Chip, Page, PageHeader, SectionTitle } from "../components/DesignSystem";
+import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
+import { feedQuery } from "../joinActivity/joinActivityService";
 import { CURRENT_MEMBER_ID, getHiddenMemberIds, usePrototypeData } from "../prototype/PrototypeData";
 import type { Activity, ActivityCategory } from "../prototype/PrototypeData";
 import type { RootStackParamList } from "../navigation/types";
@@ -56,12 +58,29 @@ export function filterFeed(
 export default function ActivityFeedScreen() {
   const navigation = useNavigation<Navigation>();
   const { activities, members, blockedIds } = usePrototypeData();
+  // WBS-5.3b: with the API, category and hour are filtered by the server; the
+  // venue search runs on the loaded posts.
+  const api = useJoinActivityApi();
+  const loadFeed = api?.loadFeed;
   const [filters, setFilters] = useState<FeedFilters>(defaultFilters);
   const update = (patch: Partial<FeedFilters>) => setFilters((current) => ({ ...current, ...patch }));
-  const visibleActivities = useMemo(
-    () => filterFeed(activities, filters, getHiddenMemberIds(members, blockedIds)),
-    [activities, blockedIds, filters, members],
+  const query = useMemo(
+    () => feedQuery({ category: filters.category, hour: filters.hour === "Any time" ? null : hourRanges[filters.hour] }),
+    [filters.category, filters.hour],
   );
+  useEffect(() => {
+    loadFeed?.(query);
+  }, [loadFeed, query]);
+  const visibleActivities = useMemo(
+    () =>
+      api
+        ? filterFeed(api.feed.items, filters)
+        : filterFeed(activities, filters, getHiddenMemberIds(members, blockedIds)),
+    [activities, api, blockedIds, filters, members],
+  );
+  const feed = api?.feed;
+  const firstLoad = feed !== undefined && feed.items.length === 0 && (feed.status === "loading" || feed.status === "idle");
+  const loadFailed = feed !== undefined && feed.items.length === 0 && feed.status === "error";
   const hasFilters = filters.category !== "All" || filters.hour !== "Any time" || filters.venue.trim() !== "";
 
   return (
@@ -104,7 +123,20 @@ export default function ActivityFeedScreen() {
           </View>
         }
       />
-      {visibleActivities.length ? visibleActivities.map((activity) => (
+      {firstLoad ? (
+        <View style={styles.empty}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={styles.emptyCopy}>Loading open plans…</Text>
+        </View>
+      ) : loadFailed ? (
+        <View style={styles.empty}>
+          <Text style={styles.emptyTitle}>We couldn’t load the plans</Text>
+          <Text style={styles.emptyCopy}>{feed?.error}</Text>
+          <Text accessibilityRole="button" style={styles.reset} onPress={() => loadFeed?.(query)}>
+            Try again
+          </Text>
+        </View>
+      ) : visibleActivities.length ? visibleActivities.map((activity) => (
         <ActivityCard
           key={activity.id}
           activity={activity}
@@ -120,6 +152,17 @@ export default function ActivityFeedScreen() {
           </Text>
         </View>
       )}
+      {feed && feed.items.length > 0 && feed.error ? <Text style={styles.feedError}>{feed.error}</Text> : null}
+      {feed?.hasMore ? (
+        <View style={styles.more}>
+          <Button
+            label={feed.loadingMore ? "Loading…" : "Show more plans"}
+            variant="secondary"
+            disabled={feed.loadingMore}
+            onPress={() => api?.loadMoreFeed()}
+          />
+        </View>
+      ) : null}
       <Text style={styles.privacyNote}>Campus venues only · No location tracking</Text>
     </Page>
   );
@@ -138,5 +181,7 @@ const styles = StyleSheet.create({
   emptyTitle: { color: colors.ink, fontSize: typography.heading, fontWeight: "700" },
   emptyCopy: { color: colors.muted, fontSize: typography.label, textAlign: "center", marginTop: spacing.sm, lineHeight: 20 },
   reset: { color: colors.primary, fontSize: typography.label, fontWeight: "700", marginTop: spacing.lg },
+  more: { marginTop: spacing.md },
+  feedError: { color: colors.danger, fontSize: typography.label, textAlign: "center", marginTop: spacing.md },
   privacyNote: { color: colors.muted, fontSize: typography.caption, textAlign: "center", paddingVertical: spacing.xl },
 });

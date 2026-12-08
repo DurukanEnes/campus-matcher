@@ -9,6 +9,7 @@ import { ChatProvider } from "../chat/ChatContext";
 import { PushNotifications, type PushNotificationsHandle } from "../notifications/PushNotifications";
 import { PrototypeProvider } from "../prototype/PrototypeData";
 import { SessionProfileProvider } from "../profile/SessionProfileProvider";
+import { SessionJoinActivityProvider } from "../joinActivity/SessionJoinActivityProvider";
 import ActivityDetailScreen from "../screens/ActivityDetailScreen";
 import ActivityFeedScreen from "../screens/ActivityFeedScreen";
 import ChatScreen from "../screens/ChatScreen";
@@ -37,9 +38,11 @@ export default function AppNavigator({ authService, sessionStore }: AppNavigator
     <AuthProvider service={authService} store={sessionStore}>
       <PrototypeProvider>
         <SessionProfileProvider>
-          <ChatProvider>
-            <RootNavigator />
-          </ChatProvider>
+          <SessionJoinActivityProvider>
+            <ChatProvider>
+              <RootNavigator />
+            </ChatProvider>
+          </SessionJoinActivityProvider>
         </SessionProfileProvider>
       </PrototypeProvider>
     </AuthProvider>
