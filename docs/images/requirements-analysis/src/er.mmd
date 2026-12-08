@@ -1,0 +1,116 @@
+erDiagram
+    USER ||--|| USER_PROFILE : has
+    USER ||--o{ PUSH_TOKEN : registers
+    USER ||--o{ ACTIVITY_POST : owns
+    USER ||--o{ JOIN_REQUEST : sends
+    USER ||--o{ MESSAGE : writes
+    USER ||--o{ BLOCK : "blocks / is blocked"
+    USER ||--o{ REPORT : "files / is reported"
+    USER ||--o{ SUSPENSION : receives
+    CATEGORY ||--|{ VENUE : groups
+    CATEGORY ||--o{ ACTIVITY_POST : classifies
+    VENUE ||--o{ ACTIVITY_POST : "hosts"
+    ACTIVITY_POST ||--o{ JOIN_REQUEST : receives
+    JOIN_REQUEST ||--o| MATCH : "becomes"
+    ACTIVITY_POST ||--o| MATCH : "has at most one"
+    JOIN_REQUEST ||--|| CHAT : opens
+    CHAT ||--|{ MESSAGE : contains
+    ACTIVITY_POST |o--o{ REPORT : "is evidence of"
+    REPORT |o--o| SUSPENSION : "may lead to"
+    USER {
+        int id PK
+        string email UK
+        string password_hash
+        string account_type
+        string role
+        string status
+    }
+    USER_PROFILE {
+        int user_id PK,FK
+        string full_name
+        string faculty
+        string department
+        json interests
+        json activity_preferences
+    }
+    VERIFICATION_CODE {
+        int id PK
+        string email
+        string purpose
+        string code_hash
+        datetime expires_at
+        int attempts_count
+    }
+    PUSH_TOKEN {
+        int id PK
+        int user_id FK
+        string token UK
+        string platform
+    }
+    CATEGORY {
+        int id PK
+        string name UK
+    }
+    VENUE {
+        int id PK
+        int category_id FK
+        string name UK
+    }
+    ACTIVITY_POST {
+        int id PK
+        int owner_id FK
+        int category_id FK
+        int venue_id FK
+        date planned_date
+        time start_time
+        time end_time
+        string note
+        string status
+    }
+    JOIN_REQUEST {
+        int id PK
+        int activity_id FK
+        int requester_id FK
+        string request_message
+        string status
+    }
+    MATCH {
+        int id PK
+        int activity_id FK
+        int join_request_id FK
+        datetime cancelled_at
+    }
+    CHAT {
+        int id PK
+        int join_request_id FK
+        bool read_only
+    }
+    MESSAGE {
+        int id PK
+        int chat_id FK
+        int sender_id FK
+        string content
+        datetime created_at
+    }
+    BLOCK {
+        int blocker_id PK,FK
+        int blocked_id PK,FK
+    }
+    REPORT {
+        int id PK
+        int reporter_id FK
+        int reported_user_id FK
+        int reported_post_id FK
+        string reason
+        string status
+        json snapshot
+        datetime snapshot_expires_at
+    }
+    SUSPENSION {
+        int id PK
+        int user_id FK
+        int report_id FK
+        int admin_id FK
+        datetime ends_at
+        datetime lifted_at
+    }
