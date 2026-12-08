@@ -1,4 +1,3 @@
-
 import asyncio
 from contextlib import asynccontextmanager, suppress
 
@@ -12,6 +11,7 @@ from app.moderation.router import router as moderation_router
 from app.notifications.router import router as notifications_router
 from app.profiles.router import router as profiles_router
 from app.routers.activities import router as activities_router
+from app.routers.join_requests import router as join_requests_router
 from app.routers.venues import router as venues_router
 
 
@@ -35,6 +35,7 @@ app.include_router(moderation_router)
 app.include_router(moderation_admin_router)
 app.include_router(activities_router)
 app.include_router(profiles_router)
+app.include_router(join_requests_router)
 app.include_router(venues_router)
 
 

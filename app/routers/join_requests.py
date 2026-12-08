@@ -1,0 +1,428 @@
+"""Join-request and match endpoints (WBS-5.2)."""
+
+import logging
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.auth.dependencies import CurrentUser, auth_exception
+from app.auth.schemas import ErrorResponse
+from app.database.dependencies import DbSession
+from app.database.models import (
+    ActivityPost,
+    Block,
+    Chat,
+    JoinRequest,
+    Match,
+    Message,
+    User,
+    UserProfile,
+)
+from app.notifications.schemas import NotificationPayload
+from app.notifications.service import send_to_user
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["Join Requests"])
+
+_errors = {
+    401: {"model": ErrorResponse},
+    403: {"model": ErrorResponse},
+    404: {"model": ErrorResponse},
+    409: {"model": ErrorResponse},
+}
+
+
+class JoinRequestCreate(BaseModel):
+    request_message: str = Field(max_length=1000)
+
+    @field_validator("request_message")
+    @classmethod
+    def request_message_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Request message must not be empty.")
+        return value
+
+
+class JoinRequestResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    activity_id: int
+    requester_id: int
+    request_message: str
+    status: str
+    created_at: datetime
+    responded_at: datetime | None
+
+
+class RequesterProfileResponse(BaseModel):
+    full_name: str | None
+    faculty: str | None
+    department: str | None
+
+
+class IncomingJoinRequestResponse(JoinRequestResponse):
+    requester_profile: RequesterProfileResponse
+
+
+class AcceptedJoinRequestResponse(BaseModel):
+    message: str
+    request_id: int
+    match_id: int
+    chat_id: int
+
+
+class RejectedJoinRequestResponse(BaseModel):
+    message: str
+    request_id: int
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _error(status_code: int, code: str, message: str) -> HTTPException:
+    """Use the same structured error body as the authentication endpoints."""
+    return auth_exception(status_code, code, message)
+
+
+def _ensure_not_blocked(db: Session, first_user_id: int, second_user_id: int) -> None:
+    blocked = db.scalar(
+        select(Block.blocker_id).where(
+            ((Block.blocker_id == first_user_id) & (Block.blocked_id == second_user_id))
+            | ((Block.blocker_id == second_user_id) & (Block.blocked_id == first_user_id))
+        )
+    )
+    if blocked is not None:
+        raise _error(
+            status.HTTP_403_FORBIDDEN,
+            "JOIN_REQUEST_NOT_ALLOWED",
+            "You cannot send or respond to a request involving a blocked member.",
+        )
+
+
+def _notify_safely(db: Session, user_id: int, payload: NotificationPayload) -> None:
+    """Notifications run after a committed business transaction and are best effort."""
+    try:
+        send_to_user(db, user_id, payload)
+    except Exception:
+        logger.exception("Notification delivery failed for user %s", user_id)
+
+
+def _load_pending_request_for_owner(
+    request_id: int,
+    current_user: User,
+    db: Session,
+) -> tuple[JoinRequest, ActivityPost]:
+    """Lock an activity before any of its requests to serialize decisions.
+
+    All state-changing request endpoints use this order. It prevents two
+    decisions for requests on the same activity from deadlocking or producing
+    two matches when PostgreSQL row locking is in effect.
+    """
+    activity_id = db.scalar(
+        select(JoinRequest.activity_id).where(JoinRequest.id == request_id)
+    )
+    if activity_id is None:
+        raise _error(status.HTTP_404_NOT_FOUND, "REQUEST_NOT_FOUND", "Request not found.")
+
+    activity = db.scalar(
+        select(ActivityPost)
+        .where(ActivityPost.id == activity_id)
+        .with_for_update()
+    )
+    if activity is None:
+        raise _error(status.HTTP_404_NOT_FOUND, "ACTIVITY_NOT_FOUND", "Activity not found.")
+
+    request = db.scalar(
+        select(JoinRequest)
+        .where(JoinRequest.id == request_id)
+        .with_for_update()
+    )
+    if request is None:
+        raise _error(status.HTTP_404_NOT_FOUND, "REQUEST_NOT_FOUND", "Request not found.")
+
+    if activity.owner_id != current_user.id:
+        raise _error(
+            status.HTTP_403_FORBIDDEN,
+            "NOT_ACTIVITY_OWNER",
+            "Only the activity owner can respond to this request.",
+        )
+    if request.status != "PENDING":
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "REQUEST_NOT_PENDING",
+            "This request has already been processed.",
+        )
+    if activity.status != "OPEN":
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "ACTIVITY_NOT_OPEN",
+            "This activity is no longer open for requests.",
+        )
+
+    _ensure_not_blocked(db, current_user.id, request.requester_id)
+
+    requester = db.get(User, request.requester_id)
+    if requester is None or requester.status != "ACTIVE":
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "REQUESTER_NOT_ACTIVE",
+            "The requester no longer has an active account.",
+        )
+
+    return request, activity
+
+
+@router.post(
+    "/activities/{activity_id}/requests",
+    response_model=JoinRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=_errors,
+)
+def create_join_request(
+    activity_id: int,
+    body: JoinRequestCreate,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> JoinRequest:
+    # Every operation that changes an activity starts by locking it. This also
+    # serializes duplicate-request checks with an accept/reject decision.
+    activity = db.scalar(
+        select(ActivityPost)
+        .where(ActivityPost.id == activity_id)
+        .with_for_update()
+    )
+    if activity is None:
+        raise _error(status.HTTP_404_NOT_FOUND, "ACTIVITY_NOT_FOUND", "Activity not found.")
+    if activity.owner_id == current_user.id:
+        raise _error(
+            status.HTTP_403_FORBIDDEN,
+            "CANNOT_REQUEST_OWN_ACTIVITY",
+            "You cannot request to join your own activity.",
+        )
+    if activity.status != "OPEN":
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "ACTIVITY_NOT_OPEN",
+            "This activity is no longer open for requests.",
+        )
+
+    _ensure_not_blocked(db, current_user.id, activity.owner_id)
+
+    existing_request = db.scalar(
+        select(JoinRequest.id).where(
+            JoinRequest.activity_id == activity_id,
+            JoinRequest.requester_id == current_user.id,
+        )
+    )
+    if existing_request is not None:
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "REQUEST_ALREADY_EXISTS",
+            "You have already sent a request for this activity.",
+        )
+
+    request = JoinRequest(
+        activity_id=activity_id,
+        requester_id=current_user.id,
+        request_message=body.request_message,
+        status="PENDING",
+    )
+    db.add(request)
+    try:
+        db.commit()
+        db.refresh(request)
+    except IntegrityError as exc:
+        db.rollback()
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "REQUEST_ALREADY_EXISTS",
+            "You have already sent a request for this activity.",
+        ) from exc
+
+    _notify_safely(
+        db,
+        activity.owner_id,
+        NotificationPayload(
+            type="JOIN_REQUEST",
+            title="New join request",
+            body="Someone sent you a request to join your activity.",
+            data={"activity_id": str(activity_id), "request_id": str(request.id)},
+        ),
+    )
+    return request
+
+
+@router.get(
+    "/activities/{activity_id}/requests",
+    response_model=list[IncomingJoinRequestResponse],
+    responses=_errors,
+)
+def get_incoming_requests(
+    activity_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> list[IncomingJoinRequestResponse]:
+    activity = db.get(ActivityPost, activity_id)
+    if activity is None:
+        raise _error(status.HTTP_404_NOT_FOUND, "ACTIVITY_NOT_FOUND", "Activity not found.")
+    if activity.owner_id != current_user.id:
+        raise _error(
+            status.HTTP_403_FORBIDDEN,
+            "NOT_ACTIVITY_OWNER",
+            "Only the activity owner can view incoming requests.",
+        )
+
+    rows = db.execute(
+        select(JoinRequest, UserProfile)
+        .outerjoin(UserProfile, UserProfile.user_id == JoinRequest.requester_id)
+        .where(JoinRequest.activity_id == activity_id)
+        .order_by(JoinRequest.created_at.desc())
+    ).all()
+
+    return [
+        IncomingJoinRequestResponse(
+            id=request.id,
+            activity_id=request.activity_id,
+            requester_id=request.requester_id,
+            request_message=request.request_message,
+            status=request.status,
+            created_at=request.created_at,
+            responded_at=request.responded_at,
+            requester_profile=RequesterProfileResponse(
+                full_name=profile.full_name if profile else None,
+                faculty=profile.faculty if profile else None,
+                department=profile.department if profile else None,
+            ),
+        )
+        for request, profile in rows
+    ]
+
+
+@router.post(
+    "/requests/{request_id}/accept",
+    response_model=AcceptedJoinRequestResponse,
+    responses=_errors,
+)
+def accept_join_request(
+    request_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> AcceptedJoinRequestResponse:
+    request, activity = _load_pending_request_for_owner(request_id, current_user, db)
+    now = _now()
+
+    # Lock every pending request only after the activity lock. The selected
+    # request is included, and no other request can become pending meanwhile.
+    pending_requests = list(
+        db.scalars(
+            select(JoinRequest)
+            .where(
+                JoinRequest.activity_id == activity.id,
+                JoinRequest.status == "PENDING",
+            )
+            .with_for_update()
+        )
+    )
+
+    notifications: list[tuple[int, int, str]] = []
+    for pending_request in pending_requests:
+        if pending_request.id == request.id:
+            pending_request.status = "ACCEPTED"
+            outcome = "ACCEPTED"
+        else:
+            pending_request.status = "REJECTED"
+            outcome = "REJECTED"
+        pending_request.responded_at = now
+        notifications.append((pending_request.requester_id, pending_request.id, outcome))
+
+    activity.status = "MATCHED"
+    match = Match(activity_id=activity.id, join_request_id=request.id)
+    db.add(match)
+
+    try:
+        db.flush()
+        chat = Chat(match_id=match.id)
+        db.add(chat)
+        db.flush()
+        db.add(
+            Message(
+                chat_id=chat.id,
+                sender_id=request.requester_id,
+                content=request.request_message,
+            )
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "MATCH_CREATION_CONFLICT",
+            "The activity was matched by another request.",
+        ) from exc
+
+    for requester_id, pending_request_id, outcome in notifications:
+        _notify_safely(
+            db,
+            requester_id,
+            NotificationPayload(
+                type="REQUEST_RESPONSE",
+                title="Activity request update",
+                body=(
+                    "Your request was accepted."
+                    if outcome == "ACCEPTED"
+                    else "The activity was matched with another member."
+                ),
+                data={
+                    "request_id": str(pending_request_id),
+                    "activity_id": str(activity.id),
+                    "status": outcome,
+                },
+            ),
+        )
+
+    return AcceptedJoinRequestResponse(
+        message="REQUEST_ACCEPTED",
+        request_id=request.id,
+        match_id=match.id,
+        chat_id=chat.id,
+    )
+
+
+@router.post(
+    "/requests/{request_id}/reject",
+    response_model=RejectedJoinRequestResponse,
+    responses=_errors,
+)
+def reject_join_request(
+    request_id: int,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> RejectedJoinRequestResponse:
+    request, activity = _load_pending_request_for_owner(request_id, current_user, db)
+    request.status = "REJECTED"
+    request.responded_at = _now()
+    db.commit()
+
+    _notify_safely(
+        db,
+        request.requester_id,
+        NotificationPayload(
+            type="REQUEST_RESPONSE",
+            title="Activity request update",
+            body="Your request was declined.",
+            data={
+                "request_id": str(request.id),
+                "activity_id": str(activity.id),
+                "status": "REJECTED",
+            },
+        ),
+    )
+    return RejectedJoinRequestResponse(message="REQUEST_REJECTED", request_id=request.id)
