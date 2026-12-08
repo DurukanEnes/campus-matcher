@@ -77,6 +77,13 @@ class Report(Base):
         nullable=False,
     )
 
+    # Set when a post is reported (FR-21); the post itself is deleted at the
+    # end of its day, so the reference becomes NULL then.
+    reported_post_id: Mapped[int | None] = mapped_column(
+        ForeignKey("activity_posts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     reviewed_by_admin_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,

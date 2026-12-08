@@ -4,9 +4,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth.service import ACTIVE, AuthError
-from app.database.models import Category, User, UserProfile
+from app.database.models import Block, Category, User, UserProfile
 from app.profiles.schemas import (
     ActivityPreferences,
+    MemberProfileOut,
     ProfileOut,
     ProfileUpdate,
     PublicProfileOut,
@@ -46,13 +47,24 @@ def own_profile(user: User) -> ProfileOut:
     )
 
 
-def public_profile(db: Session, user_id: int) -> PublicProfileOut:
-    """Another member's profile. Pending and suspended accounts are not shown.
-    WBS-8.1 adds the block check here."""
-    user = db.get(User, user_id)
-    if user is None or user.status != ACTIVE:
-        raise AuthError(*PROFILE_NOT_FOUND)
+def profile_view(user: User) -> PublicProfileOut:
+    """The public part of any account's profile, e.g. for an administrator."""
     return PublicProfileOut(**_public(user))
+
+
+def public_profile(db: Session, viewer: User, user_id: int) -> MemberProfileOut:
+    """Another member's profile. Pending and suspended accounts are not shown,
+    and a member who blocked the viewer looks like an unknown member (the block
+    is not revealed, FR-20). The blocker still sees the profile, to unblock."""
+    user = db.get(User, user_id)
+    if (
+        user is None
+        or user.status != ACTIVE
+        or db.get(Block, (user_id, viewer.id)) is not None
+    ):
+        raise AuthError(*PROFILE_NOT_FOUND)
+    blocked_by_me = db.get(Block, (viewer.id, user_id)) is not None
+    return MemberProfileOut(**_public(user), blocked_by_me=blocked_by_me)
 
 
 def _canonical_categories(db: Session, names: list[str]) -> list[str]:
