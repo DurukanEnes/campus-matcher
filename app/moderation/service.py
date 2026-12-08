@@ -1,0 +1,376 @@
+"""Block, report, and suspension logic (WBS-8.1, FR-20 to FR-23, FR-30). FastAPI-free.
+
+Other services check blocks with `is_blocked_between` or `blocked_pair_filter`.
+"""
+
+import logging
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.auth import service as auth_service
+from app.auth.service import ACTIVE, SUSPENDED, AuthError
+from app.database.models import (
+    ActivityPost,
+    Block,
+    Category,
+    Chat,
+    JoinRequest,
+    Match,
+    Message,
+    Report,
+    User,
+    Venue,
+)
+from app.moderation.schemas import (
+    BlockedMemberOut,
+    EarlierReportOut,
+    MemberSummary,
+    ReportDetailOut,
+    ReportedMemberOut,
+    ReportedPostOut,
+    ReportOut,
+    ReportRequest,
+    SuspensionOut,
+)
+from app.notifications.schemas import NotificationPayload
+from app.notifications.service import send_to_user
+from app.profiles.service import profile_view
+
+logger = logging.getLogger(__name__)
+
+OPEN_REPORT = ("PENDING", "REVIEWING")
+SUSPENSION_LENGTH = {"1_DAY": timedelta(days=1), "7_DAYS": timedelta(days=7), "PERMANENT": None}
+
+USER_NOT_FOUND = (404, "USER_NOT_FOUND", "This member was not found.")
+POST_NOT_FOUND = (404, "POST_NOT_FOUND", "This activity was not found.")
+REPORT_NOT_FOUND = (404, "REPORT_NOT_FOUND", "This report was not found.")
+CANNOT_BLOCK_SELF = (400, "CANNOT_BLOCK_SELF", "You cannot block yourself.")
+CANNOT_REPORT_SELF = (400, "CANNOT_REPORT_SELF", "You cannot report yourself.")
+POST_OWNER_MISMATCH = (400, "POST_OWNER_MISMATCH", "The post does not belong to this member.")
+REPORT_ALREADY_HANDLED = (409, "REPORT_ALREADY_HANDLED", "This report has already been handled.")
+CANNOT_SUSPEND_ADMIN = (400, "CANNOT_SUSPEND_ADMIN", "Administrators cannot be suspended.")
+NOT_SUSPENDED = (409, "NOT_SUSPENDED", "This account is not suspended.")
+
+
+def _now(now: datetime | None) -> datetime:
+    return now or datetime.now(UTC)
+
+
+def _notify(db: Session, user_id: int, payload: NotificationPayload) -> None:
+    """Best effort, after the change is committed."""
+    try:
+        send_to_user(db, user_id, payload)
+    except Exception:
+        logger.exception("Notification delivery failed for user %s", user_id)
+
+
+# --- Block check for other services (FR-20) -------------------------------------------
+
+
+def blocked_pair_filter(first_id, second_id):
+    """SQL condition: a block exists in either direction between the two ids
+    (columns or values), e.g. for the feed: blocked_pair_filter(viewer_id, ActivityPost.owner_id)."""
+    return (
+        select(Block.blocker_id)
+        .where(
+            or_(
+                and_(Block.blocker_id == first_id, Block.blocked_id == second_id),
+                and_(Block.blocker_id == second_id, Block.blocked_id == first_id),
+            )
+        )
+        .exists()
+    )
+
+
+def is_blocked_between(db: Session, first_id: int, second_id: int) -> bool:
+    return bool(db.scalar(select(blocked_pair_filter(first_id, second_id))))
+
+
+def has_blocked(db: Session, blocker_id: int, blocked_id: int) -> bool:
+    return db.get(Block, (blocker_id, blocked_id)) is not None
+
+
+# --- Blocks (FR-20, FR-30) -------------------------------------------------------------
+
+
+def _requests_between(first_id: int, second_id: int):
+    """Join requests where one member asked to join the other's post."""
+    return (
+        select(JoinRequest, ActivityPost)
+        .join(ActivityPost, ActivityPost.id == JoinRequest.activity_id)
+        .where(
+            or_(
+                and_(JoinRequest.requester_id == first_id, ActivityPost.owner_id == second_id),
+                and_(JoinRequest.requester_id == second_id, ActivityPost.owner_id == first_id),
+            )
+        )
+    )
+
+
+def _delete_match(db: Session, match: Match) -> None:
+    chat_ids = select(Chat.id).where(Chat.match_id == match.id)
+    db.execute(delete(Message).where(Message.chat_id.in_(chat_ids)))
+    db.execute(delete(Chat).where(Chat.match_id == match.id))
+    db.delete(match)
+
+
+def block(db: Session, blocker: User, blocked_id: int, now: datetime | None = None) -> bool:
+    """Blocks a member. At the moment of the block, pending requests between
+    the two are declined, and a match between them is cancelled: the request is
+    CANCELLED, the match and its chat are deleted, and the post is open again.
+    The blocked member is not told about the block; they only see a declined
+    request or a cancelled match. Returns False if the block already existed."""
+    now = _now(now)
+    if blocked_id == blocker.id:
+        raise AuthError(*CANNOT_BLOCK_SELF)
+    if db.get(User, blocked_id) is None:
+        raise AuthError(*USER_NOT_FOUND)
+    if has_blocked(db, blocker.id, blocked_id):
+        return False
+
+    db.add(Block(blocker_id=blocker.id, blocked_id=blocked_id, created_at=now))
+    notices = []
+    for request, post in db.execute(_requests_between(blocker.id, blocked_id)).all():
+        if request.status == "PENDING":
+            request.status = "REJECTED"
+            request.responded_at = now
+            if request.requester_id == blocked_id:
+                notices.append((request, post, "REJECTED"))
+        elif request.status == "ACCEPTED":
+            match = db.scalars(select(Match).where(Match.join_request_id == request.id)).one_or_none()
+            if match is not None:
+                _delete_match(db, match)
+            request.status = "CANCELLED"
+            request.responded_at = now
+            if post.status == "MATCHED":
+                post.status = "OPEN"
+            notices.append((request, post, "CANCELLED"))
+    try:
+        db.commit()
+    except IntegrityError:  # the same block was sent twice at once
+        db.rollback()
+        return False
+
+    for request, post, outcome in notices:
+        body = "Your request was declined." if outcome == "REJECTED" else "Your match was cancelled."
+        _notify(
+            db,
+            blocked_id,
+            NotificationPayload(
+                type="REQUEST_RESPONSE",
+                title="Activity request update",
+                body=body,
+                data={"request_id": str(request.id), "activity_id": str(post.id), "status": outcome},
+            ),
+        )
+    return True
+
+
+def unblock(db: Session, blocker: User, blocked_id: int) -> None:
+    """FR-30. Requests and chats deleted by the block are not restored."""
+    db.execute(delete(Block).where(Block.blocker_id == blocker.id, Block.blocked_id == blocked_id))
+    db.commit()
+
+
+def blocked_members(db: Session, blocker: User) -> list[BlockedMemberOut]:
+    rows = db.execute(
+        select(Block, User)
+        .join(User, User.id == Block.blocked_id)
+        .where(Block.blocker_id == blocker.id)
+        .order_by(Block.created_at.desc())
+    ).all()
+    return [
+        BlockedMemberOut(user_id=user.id, display_name=user.display_name, blocked_at=block_row.created_at)
+        for block_row, user in rows
+    ]
+
+
+# --- Reports (FR-21) --------------------------------------------------------------------
+
+
+def create_report(db: Session, reporter: User, body: ReportRequest, now: datetime | None = None) -> Report:
+    """The reported member is not told about the report. The evidence
+    snapshot (FR-29) is added by WBS-4.4."""
+    now = _now(now)
+    reported_id = body.reported_user_id
+    if body.post_id is not None:
+        post = db.get(ActivityPost, body.post_id)
+        if post is None:
+            raise AuthError(*POST_NOT_FOUND)
+        if reported_id is not None and reported_id != post.owner_id:
+            raise AuthError(*POST_OWNER_MISMATCH)
+        reported_id = post.owner_id
+    if reported_id == reporter.id:
+        raise AuthError(*CANNOT_REPORT_SELF)
+    if db.get(User, reported_id) is None:
+        raise AuthError(*USER_NOT_FOUND)
+
+    report = Report(
+        reporter_id=reporter.id,
+        reported_user_id=reported_id,
+        reported_post_id=body.post_id,
+        reason=body.reason,
+        details=body.details,
+        status="PENDING",
+        created_at=now,
+    )
+    db.add(report)
+    db.commit()
+    return report
+
+
+# --- Admin: reports (FR-22) ---------------------------------------------------------------
+
+
+def _post_out(db: Session, post_id: int | None) -> ReportedPostOut | None:
+    post = db.get(ActivityPost, post_id) if post_id is not None else None
+    if post is None:
+        return None
+    return ReportedPostOut(
+        id=post.id,
+        category=db.get(Category, post.category_id).name,
+        venue=db.get(Venue, post.venue_id).name,
+        planned_date=post.planned_date,
+        start_time=post.start_time,
+        end_time=post.end_time,
+        note=post.note,
+        status=post.status,
+    )
+
+
+def _report_out(db: Session, report: Report) -> dict:
+    reporter = db.get(User, report.reporter_id)
+    reported = db.get(User, report.reported_user_id)
+    earlier = db.scalar(
+        select(func.count())
+        .select_from(Report)
+        .where(Report.reported_user_id == reported.id, Report.id != report.id)
+    )
+    return {
+        "id": report.id,
+        "reason": report.reason,
+        "details": report.details,
+        "status": report.status,
+        "created_at": report.created_at,
+        "reviewed_at": report.reviewed_at,
+        "reporter": MemberSummary(user_id=reporter.id, display_name=reporter.display_name),
+        "reported_member": ReportedMemberOut(
+            user_id=reported.id,
+            display_name=reported.display_name,
+            email=reported.email,
+            status=reported.status,
+            suspended_until=reported.suspended_until,
+        ),
+        "post": _post_out(db, report.reported_post_id),
+        "earlier_report_count": earlier,
+    }
+
+
+def list_reports(db: Session, state: str = "open") -> list[ReportOut]:
+    """open: PENDING and REVIEWING, oldest first; handled: RESOLVED and
+    DISMISSED, newest first; all: every report, newest first."""
+    query = select(Report)
+    if state == "open":
+        query = query.where(Report.status.in_(OPEN_REPORT)).order_by(Report.created_at, Report.id)
+    else:
+        if state == "handled":
+            query = query.where(Report.status.not_in(OPEN_REPORT))
+        query = query.order_by(Report.created_at.desc(), Report.id.desc())
+    return [ReportOut(**_report_out(db, report)) for report in db.scalars(query)]
+
+
+def _get_report(db: Session, report_id: int) -> Report:
+    report = db.get(Report, report_id)
+    if report is None:
+        raise AuthError(*REPORT_NOT_FOUND)
+    return report
+
+
+def report_detail(db: Session, report_id: int) -> ReportDetailOut:
+    report = _get_report(db, report_id)
+    reported = db.get(User, report.reported_user_id)
+    earlier = db.scalars(
+        select(Report)
+        .where(Report.reported_user_id == reported.id, Report.id != report.id)
+        .order_by(Report.created_at.desc())
+    )
+    return ReportDetailOut(
+        **_report_out(db, report),
+        reported_member_profile=profile_view(reported),
+        earlier_reports=[
+            EarlierReportOut(id=r.id, reason=r.reason, status=r.status, created_at=r.created_at)
+            for r in earlier
+        ],
+    )
+
+
+def _close_report(db: Session, admin: User, report: Report, status: str, now: datetime) -> None:
+    if report.status not in OPEN_REPORT:
+        raise AuthError(*REPORT_ALREADY_HANDLED)
+    report.status = status
+    report.reviewed_by_admin_id = admin.id
+    report.reviewed_at = now
+
+
+def dismiss_report(db: Session, admin: User, report_id: int, now: datetime | None = None) -> ReportDetailOut:
+    now = _now(now)
+    _close_report(db, admin, _get_report(db, report_id), "DISMISSED", now)
+    db.commit()
+    return report_detail(db, report_id)
+
+
+# --- Admin: suspension (FR-22, FR-23) --------------------------------------------------------
+
+
+def _suspension_out(user: User) -> SuspensionOut:
+    return SuspensionOut(user_id=user.id, status=user.status, suspended_until=user.suspended_until)
+
+
+def suspend_user(
+    db: Session, admin: User, user_id: int, duration: str, now: datetime | None = None
+) -> SuspensionOut:
+    """Suspends the account and signs it out on every device. A new suspension
+    replaces a running one. Deleting the member's posts and requests is WBS-8.3."""
+    now = _now(now)
+    user = db.get(User, user_id)
+    if user is None:
+        raise AuthError(*USER_NOT_FOUND)
+    if user.role == "ADMIN":
+        raise AuthError(*CANNOT_SUSPEND_ADMIN)
+    length = SUSPENSION_LENGTH[duration]
+    user.status = SUSPENDED
+    user.suspended_until = now + length if length else None
+    auth_service.revoke_all_sessions(db, user.id, now)  # commits
+    return _suspension_out(user)
+
+
+def suspend_from_report(
+    db: Session, admin: User, report_id: int, duration: str, now: datetime | None = None
+) -> ReportDetailOut:
+    """Suspends the reported member and marks the report RESOLVED."""
+    now = _now(now)
+    report = _get_report(db, report_id)
+    if report.status not in OPEN_REPORT:
+        raise AuthError(*REPORT_ALREADY_HANDLED)
+    suspend_user(db, admin, report.reported_user_id, duration, now)
+    _close_report(db, admin, report, "RESOLVED", now)
+    db.commit()
+    return report_detail(db, report_id)
+
+
+def lift_suspension(db: Session, admin: User, user_id: int) -> SuspensionOut:
+    """Ends a suspension early; the member can log in again."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise AuthError(*USER_NOT_FOUND)
+    auth_service.lift_expired_suspension(user)
+    if user.status != SUSPENDED:
+        db.commit()
+        raise AuthError(*NOT_SUSPENDED)
+    user.status = ACTIVE
+    user.suspended_until = None
+    db.commit()
+    return _suspension_out(user)

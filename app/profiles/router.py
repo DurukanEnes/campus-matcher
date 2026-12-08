@@ -5,7 +5,7 @@ from app.auth.schemas import ErrorResponse
 from app.auth.service import AuthError
 from app.database.dependencies import DbSession
 from app.profiles import service
-from app.profiles.schemas import ProfileOut, ProfileUpdate, PublicProfileOut
+from app.profiles.schemas import MemberProfileOut, ProfileOut, ProfileUpdate
 
 router = APIRouter(prefix="/users", tags=["profiles"])
 
@@ -36,12 +36,12 @@ def update_my_profile(body: ProfileUpdate, user: CurrentUser, db: DbSession) -> 
 
 @router.get(
     "/{user_id}/profile",
-    response_model=PublicProfileOut,
+    response_model=MemberProfileOut,
     responses={code: {"model": ErrorResponse} for code in (401, 404)},
 )
-def get_member_profile(user_id: int, user: CurrentUser, db: DbSession) -> PublicProfileOut:
+def get_member_profile(user_id: int, user: CurrentUser, db: DbSession) -> MemberProfileOut:
     """Another member's profile, e.g. a requester's (FR-14); no e-mail address."""
     try:
-        return service.public_profile(db, user_id)
+        return service.public_profile(db, user, user_id)
     except AuthError as exc:
         raise _error(exc) from exc

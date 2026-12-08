@@ -22,8 +22,13 @@ from app.database.models import (
     AuthSession,
     Block,
     Category,
+    Chat,
     EmailVerification,
+    JoinRequest,
+    Match,
+    Message,
     PushToken,
+    Report,
     User,
     UserProfile,
     Venue,
@@ -40,6 +45,11 @@ TEST_TABLES = [
     Venue,
     ActivityPost,
     Block,
+    JoinRequest,
+    Match,
+    Chat,
+    Message,
+    Report,
 ]
 
 

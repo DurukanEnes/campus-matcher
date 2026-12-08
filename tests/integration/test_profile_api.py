@@ -228,6 +228,7 @@ def test_member_sees_another_members_profile_without_email(client, make_user, au
         "department": "Civil Engineering",
         "interests": ["tea"],
         "activity_preferences": {"categories": []},
+        "blocked_by_me": False,
     }
 
 

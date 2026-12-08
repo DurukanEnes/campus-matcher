@@ -45,7 +45,27 @@ def _now(now: datetime | None) -> datetime:
     return now or datetime.now(UTC)
 
 
-def _check_status(user: User) -> None:
+def _aware(value: datetime) -> datetime:
+    # SQLite (tests) returns naive datetimes; PostgreSQL returns aware ones.
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def lift_expired_suspension(user: User, now: datetime | None = None) -> bool:
+    """Ends a 1-day or 7-day suspension whose time is over (FR-23). The
+    caller commits. Returns True if the account became active again."""
+    if (
+        user.status == SUSPENDED
+        and user.suspended_until is not None
+        and _aware(user.suspended_until) <= _now(now)
+    ):
+        user.status = ACTIVE
+        user.suspended_until = None
+        return True
+    return False
+
+
+def _check_status(user: User, now: datetime | None = None) -> None:
+    lift_expired_suspension(user, now)
     if user.status == PENDING:
         raise AuthError(*EMAIL_NOT_VERIFIED)
     if user.status != ACTIVE:
@@ -81,7 +101,7 @@ def start_session(db: Session, user: User, now: datetime | None = None) -> Issue
     """Signs an active user in on a new device. Also used after e-mail
     verification (WBS-2.1), which logs the member in directly."""
     now = _now(now)
-    _check_status(user)
+    _check_status(user, now)
     auth_session = AuthSession(
         user_id=user.id,
         refresh_token_hash="",
@@ -110,7 +130,7 @@ def refresh(db: Session, refresh_token: str, now: datetime | None = None) -> Iss
         raise AuthError(*INVALID_REFRESH_TOKEN)
     user = auth_session.user
     try:
-        _check_status(user)
+        _check_status(user, now)
     except AuthError:
         auth_session.revoked_at = now
         db.commit()

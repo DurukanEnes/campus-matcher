@@ -81,6 +81,13 @@ class PublicProfileOut(BaseModel):
     activity_preferences: ActivityPreferences
 
 
+class MemberProfileOut(PublicProfileOut):
+    """GET /users/{id}/profile."""
+
+    # True when the viewer has blocked this member (FR-30: unblock from the profile).
+    blocked_by_me: bool
+
+
 class ProfileOut(PublicProfileOut):
     email: str
     updated_at: datetime | None
