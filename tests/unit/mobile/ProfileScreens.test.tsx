@@ -1,6 +1,10 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Text } from "react-native";
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
+import { AuthProvider } from "../../../mobile/src/auth/AuthContext";
+import { createMockAuthService } from "../../../mobile/src/auth/mockAuthService";
+import { createMemorySessionStore, type SessionStore } from "../../../mobile/src/auth/sessionStore";
+import type { AuthService } from "../../../mobile/src/auth/types";
 import { ProfileProvider } from "../../../mobile/src/profile/ProfileContext";
 import {
   createApiProfileService,
@@ -56,15 +60,35 @@ function httpError(status: number, code?: string) {
   return new AxiosError("Request failed", "ERR_BAD_REQUEST", config, {}, response as AxiosResponse);
 }
 
-const renderProfile = (service?: ProfileService) =>
+const renderProfile = (service?: ProfileService, auth: AuthService = createMockAuthService(), store?: SessionStore) =>
   render(
-    <PrototypeProvider>
-      <ProfileProvider service={service}>
-        <ProfileScreen />
-        <EditProfileScreen />
-      </ProfileProvider>
-    </PrototypeProvider>,
+    <AuthProvider service={auth} store={store}>
+      <PrototypeProvider>
+        <ProfileProvider service={service}>
+          <ProfileScreen />
+          <EditProfileScreen />
+        </ProfileProvider>
+      </PrototypeProvider>
+    </AuthProvider>,
   );
+
+test("Sign out ends the session on the server and on the device (FR-03)", async () => {
+  const user = { id: 1, email: "demo@itu.edu.tr", displayName: "Demo Member", role: "USER" as const };
+  const logout = jest.fn(async () => undefined);
+  const auth: AuthService = {
+    ...createMockAuthService(),
+    refresh: async () => ({ accessToken: "a", refreshToken: "r2", expiresAt: Date.now() + 900_000, user }),
+    logout,
+  };
+  const store = createMemorySessionStore({ refreshToken: "r1", user });
+  await renderProfile(undefined, auth, store);
+  await screen.findByText("Erinç Özarı");
+
+  await fireEvent.press(screen.getByRole("button", { name: "Sign out" }));
+
+  await waitFor(() => expect(logout).toHaveBeenCalledWith("r2"));
+  expect(await store.load()).toBeNull();
+});
 
 test("demo mode: profile edits and selected activity preferences appear on the profile screen", async () => {
   await renderProfile();

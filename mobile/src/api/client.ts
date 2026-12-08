@@ -1,7 +1,28 @@
 import axios from "axios";
 
-// Set EXPO_PUBLIC_API_URL in mobile/.env when the staging API is available.
+// Set EXPO_PUBLIC_API_URL in mobile/.env.local to use the real API (see .env.example).
 export const apiClient = axios.create({
   baseURL: process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000",
   timeout: 10000,
+});
+
+type AccessTokenProvider = () => string | undefined;
+
+let accessTokenProvider: AccessTokenProvider | null = null;
+
+/**
+ * The AuthProvider registers the current access token here (WBS-2.3b), so every
+ * request of the app is sent as the signed-in member. Pass null after sign-out.
+ */
+export function setAccessTokenProvider(provider: AccessTokenProvider | null): void {
+  accessTokenProvider = provider;
+}
+
+apiClient.interceptors.request.use((config) => {
+  const token = accessTokenProvider?.();
+  // A header set by the caller (for example the profile service) is kept.
+  if (token && !config.headers.has("Authorization")) {
+    config.headers.set("Authorization", `Bearer ${token}`);
+  }
+  return config;
 });

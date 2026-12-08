@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { AuthProvider, useAuth } from "../../../mobile/src/auth/AuthContext";
-import { createMockAuthService, type AuthService } from "../../../mobile/src/auth/mockAuthService";
+import { createMockAuthService } from "../../../mobile/src/auth/mockAuthService";
+import { AuthError, type AuthService } from "../../../mobile/src/auth/types";
 import { LoginScreen, RegisterScreen, VerifyEmailScreen } from "../../../mobile/src/screens/AuthScreens";
 import { Text } from "react-native";
 
@@ -76,6 +77,16 @@ describe("RegisterScreen", () => {
 
     await screen.findByText("Signed out");
     expect(mockNavigate).toHaveBeenCalledWith("VerifyEmail", { email: "zeynep@itu.edu.tr" });
+  });
+
+  test("when the code e-mail cannot be sent, the member is asked to try again later", async () => {
+    const service = createMockAuthService();
+    service.register = async () => Promise.reject(new AuthError("EMAIL_UNAVAILABLE"));
+    await renderWithAuth(<RegisterScreen />, service);
+    await fillRegistration("zeynep@itu.edu.tr");
+
+    expect(await screen.findByText("We couldn't send the code right now. Try again in a few minutes.")).toBeTruthy();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   test("an address that already has an account is rejected", async () => {
@@ -157,6 +168,16 @@ describe("VerifyEmailScreen", () => {
     expect(screen.getByText("Signed out")).toBeTruthy();
   });
 
+  test("a code requested too early says how long to wait", async () => {
+    mockRouteParams = { email: "zeynep@itu.edu.tr" };
+    const service = createMockAuthService();
+    service.resendCode = async () => Promise.reject(new AuthError("CODE_RATE_LIMITED", { retryAfterSeconds: 42 }));
+    await renderWithAuth(<VerifyEmailScreen />, service);
+    await fireEvent.press(screen.getByRole("button", { name: "Resend code" }));
+
+    expect(await screen.findByText("Wait 42 seconds before requesting another code.")).toBeTruthy();
+  });
+
   test("a resent code replaces the old one", async () => {
     await renderVerify();
     await fireEvent.press(screen.getByRole("button", { name: "Resend code" }));
@@ -215,6 +236,39 @@ describe("LoginScreen", () => {
     expect(await screen.findByText("Verify your e-mail before logging in.")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Enter verification code" }));
     expect(mockNavigate).toHaveBeenCalledWith("VerifyEmail", { email: "zeynep@itu.edu.tr" });
+  });
+
+  test("a suspended account is told why it cannot log in", async () => {
+    const service = createMockAuthService();
+    service.login = async () => Promise.reject(new AuthError("ACCOUNT_SUSPENDED"));
+    await renderWithAuth(<LoginScreen />, service);
+    await logIn("demo@itu.edu.tr", "campus123");
+
+    expect(
+      await screen.findByText("This account is suspended. You can log in again when the suspension ends."),
+    ).toBeTruthy();
+    expect(screen.getByText("Signed out")).toBeTruthy();
+  });
+
+  test("without a connection the member is asked to check it", async () => {
+    const service = createMockAuthService();
+    service.login = async () => Promise.reject(new AuthError("NETWORK_ERROR"));
+    await renderWithAuth(<LoginScreen />, service);
+    await logIn("demo@itu.edu.tr", "campus123");
+
+    expect(await screen.findByText("Can't reach CampusMatcher. Check your connection and try again.")).toBeTruthy();
+  });
+
+  test("the demo note is shown only in demo mode", async () => {
+    await renderWithAuth(<LoginScreen />);
+    expect(screen.getByText(/Demo mode/)).toBeTruthy();
+
+    await render(
+      <AuthProvider service={createMockAuthService()} mode="api">
+        <LoginScreen />
+      </AuthProvider>,
+    );
+    expect(screen.queryByText(/Demo mode/)).toBeNull();
   });
 
   test("the button is disabled while the request is pending", async () => {
