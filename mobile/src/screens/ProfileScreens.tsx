@@ -1,33 +1,68 @@
 import { useState } from "react";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag, Field } from "../components/DesignSystem";
 import type { RootStackParamList } from "../navigation/types";
+import { useProfile } from "../profile/ProfileContext";
+import {
+  ACTIVITY_CATEGORIES,
+  departmentLabel,
+  parseInterests,
+  profileChanges,
+  validateProfileForm,
+  type MyProfile,
+  type ProfileFormErrors,
+} from "../profile/profileService";
 import { usePrototypeData } from "../prototype/PrototypeData";
 import type { ActivityCategory } from "../prototype/PrototypeData";
 import { colors, spacing, typography } from "../theme/tokens";
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
-const activityOptions: ActivityCategory[] = ["Library", "Gym", "Cafeteria"];
 
 export function ProfileScreen() {
   const navigation = useNavigation<Navigation>();
-  const { profile, role, setRole } = usePrototypeData();
-  const interests = profile.interests.split(",").map((interest) => interest.trim()).filter(Boolean);
+  const { role, setRole } = usePrototypeData();
+  const { profile, status, error, reload } = useProfile();
   return (
     <Page activeTab="Profile" onTabSelect={(tab) => navigation.navigate(tab)}>
       <PageHeader title="Your corner" subtitle="A little about you" />
+      {profile ? (
+        <ProfileDetails profile={profile} onEdit={() => navigation.navigate("EditProfile")} />
+      ) : (
+        <ProfileLoadState status={status} message={error?.message} onRetry={reload} />
+      )}
+      <SectionTitle title="Safety & account" />
+      <MenuRow label="Blocked accounts" detail="Manage who can contact you" icon="⊘" onPress={() => navigation.navigate("Safety")} />
+      {role === "admin" ? (
+        <MenuRow label="Review reports" detail="Administrator · moderation" icon="▤" onPress={() => navigation.navigate("AdminReports")} />
+      ) : null}
+      <SectionTitle title="Prototype role" />
+      <View style={styles.chips}>
+        <Chip label="Member" selected={role === "member"} onPress={() => setRole("member")} />
+        <Chip label="Administrator" selected={role === "admin"} onPress={() => setRole("admin")} />
+      </View>
+      <Pressable onPress={() => Alert.alert("Demo account", "Sign-out is not connected in this prototype.")} style={styles.signOut}>
+        <Text style={styles.signOutText}>Sign out of demo</Text>
+      </Pressable>
+    </Page>
+  );
+}
+
+function ProfileDetails({ profile, onEdit }: { profile: MyProfile; onEdit: () => void }) {
+  const department = departmentLabel(profile);
+  return (
+    <>
       <Card style={styles.profileCard}>
         <Avatar initials={getInitials(profile.name)} size={68} />
         <Text style={styles.name}>{profile.name}</Text>
-        <Text style={styles.faculty}>{profile.department} · İTÜ member</Text>
-        <Button label="Edit profile" variant="secondary" onPress={() => navigation.navigate("EditProfile")} />
+        <Text style={styles.faculty}>{department ? `${department} · İTÜ member` : "İTÜ member"}</Text>
+        <Button label="Edit profile" variant="secondary" onPress={onEdit} />
       </Card>
       <SectionTitle title="Things you’re into" />
       <View style={styles.chips}>
-        {interests.length > 0
-          ? interests.map((interest) => <Tag key={interest} label={interest.toUpperCase()} />)
+        {profile.interests.length > 0
+          ? profile.interests.map((interest) => <Tag key={interest} label={interest.toUpperCase()} />)
           : <Text style={styles.preferenceText}>No interests added</Text>}
       </View>
       <SectionTitle title="Your preferences" />
@@ -42,57 +77,100 @@ export function ProfileScreen() {
         <Text style={styles.preferenceTitle}>Campus location</Text>
         <Text style={styles.preferenceText}>Ayazağa · chosen venues only</Text>
       </Card>
-      <SectionTitle title="Safety & account" />
-      <MenuRow label="Blocked accounts" detail="Manage who can contact you" icon="⊘" onPress={() => navigation.navigate("Safety")} />
-      {role === "admin" ? (
-        <MenuRow label="Review reports" detail="Administrator · moderation" icon="▤" onPress={() => navigation.navigate("AdminReports")} />
-      ) : null}
-      <SectionTitle title="Prototype role" />
-      <View style={styles.chips}>
-        <Chip label="Member" selected={role === "member"} onPress={() => setRole("member")} />
-        <Chip label="Administrator" selected={role === "admin"} onPress={() => setRole("admin")} />
-      </View>
-      <Pressable onPress={() => Alert.alert("Demo account", "Sign-out is not connected in this prototype.")} style={styles.signOut}>
-        <Text style={styles.signOutText}>Sign out of demo</Text>
-      </Pressable>
-      <Text style={styles.disclaimer}>Prototype profile · No personal data is saved</Text>
-    </Page>
+    </>
+  );
+}
+
+/** Shown while the profile loads, or when it couldn't be loaded. */
+function ProfileLoadState({ status, message, onRetry }: { status: string; message?: string; onRetry: () => void }) {
+  if (status === "error") {
+    return (
+      <Card style={styles.stateCard}>
+        <Text style={styles.preferenceTitle}>We couldn’t load your profile</Text>
+        <Text style={styles.preferenceText}>{message}</Text>
+        <Button label="Try again" variant="secondary" onPress={onRetry} />
+      </Card>
+    );
+  }
+  return (
+    <Card style={styles.stateCard}>
+      <ActivityIndicator color={colors.primary} />
+      <Text style={styles.preferenceText}>Loading your profile…</Text>
+    </Card>
   );
 }
 
 export function EditProfileScreen() {
   const navigation = useNavigation<Navigation>();
-  const { profile, updateProfile } = usePrototypeData();
+  const { profile, status, error, reload } = useProfile();
+  if (!profile) {
+    return (
+      <Page showTabs={false}>
+        <PageHeader title="Edit your profile" subtitle="Make your intro feel like you" onBack={() => navigation.goBack()} />
+        <ProfileLoadState status={status} message={error?.message} onRetry={reload} />
+      </Page>
+    );
+  }
+  return <EditProfileForm profile={profile} onDone={() => navigation.goBack()} />;
+}
+
+function EditProfileForm({ profile, onDone }: { profile: MyProfile; onDone: () => void }) {
+  const { save } = useProfile();
   const [name, setName] = useState(profile.name);
   const [department, setDepartment] = useState(profile.department);
-  const [interest, setInterest] = useState(profile.interests);
-  const [activityPreferences, setActivityPreferences] = useState(profile.activityPreferences);
-  const cancelEdit = () => {
-    setName(profile.name);
-    setDepartment(profile.department);
-    setInterest(profile.interests);
-    setActivityPreferences(profile.activityPreferences);
-    navigation.goBack();
+  const [interestText, setInterestText] = useState(profile.interests.join(", "));
+  const [activityPreferences, setActivityPreferences] = useState<ActivityCategory[]>(profile.activityPreferences);
+  const [errors, setErrors] = useState<ProfileFormErrors>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const saveEdit = async () => {
+    const interests = parseInterests(interestText);
+    const formErrors = validateProfileForm({ name, department, interests });
+    setErrors(formErrors);
+    setSaveError(null);
+    if (Object.keys(formErrors).length > 0) return;
+
+    const changes = profileChanges(profile, { name, department, interests, activityPreferences });
+    if (Object.keys(changes).length === 0) {
+      onDone();
+      return;
+    }
+    setSaving(true);
+    try {
+      await save(changes);
+      onDone();
+    } catch (reason) {
+      const failure = reason as { message: string; field?: "name" };
+      if (failure.field === "name") setErrors({ name: failure.message });
+      else setSaveError(failure.message);
+      setSaving(false);
+    }
   };
-  const saveEdit = () => {
-    updateProfile({
-      name,
-      department,
-      interests: interest,
-      activityPreferences: activityOptions.filter((option) => activityPreferences.includes(option)),
-    });
-    Alert.alert("Saved for preview", "Profile changes are temporary in this prototype.");
-    navigation.goBack();
-  };
+
   return (
     <Page showTabs={false}>
-      <PageHeader title="Edit your profile" subtitle="Make your intro feel like you" onBack={cancelEdit} />
-      <Field label="Name" value={name} onChangeText={setName} placeholder="Your name" />
-      <Field label="Faculty or department" value={department} onChangeText={setDepartment} placeholder="Your department" />
-      <Field label="Interests" value={interest} onChangeText={setInterest} placeholder="Add a few interests" multiline />
+      <PageHeader title="Edit your profile" subtitle="Make your intro feel like you" onBack={onDone} />
+      <Field label="Name" value={name} onChangeText={setName} placeholder="Your name" error={errors.name} />
+      <Field
+        label="Faculty or department"
+        value={department}
+        onChangeText={setDepartment}
+        placeholder="Your department"
+        error={errors.department}
+      />
+      <Field
+        label="Interests"
+        value={interestText}
+        onChangeText={setInterestText}
+        placeholder="Climbing, chess, coffee"
+        multiline
+        error={errors.interests}
+      />
+      <Text style={styles.hint}>Separate interests with commas. Up to 10.</Text>
       <SectionTitle title="Activity preferences" />
       <View style={styles.chips}>
-        {activityOptions.map((option) => (
+        {ACTIVITY_CATEGORIES.map((option) => (
           <Chip
             key={option}
             label={option}
@@ -107,8 +185,11 @@ export function EditProfileScreen() {
           />
         ))}
       </View>
+      {saveError ? (
+        <Text accessibilityRole="alert" style={styles.saveError}>{saveError}</Text>
+      ) : null}
       <View style={styles.saveButton}>
-        <Button label="Save preview" onPress={saveEdit} />
+        <Button label={saving ? "Saving…" : "Save changes"} onPress={saveEdit} disabled={saving} />
       </View>
     </Page>
   );
@@ -169,6 +250,8 @@ const styles = StyleSheet.create({
   menuAction: { color: colors.primary, fontSize: typography.label, fontWeight: "700" },
   signOut: { alignItems: "center", paddingVertical: spacing.xl },
   signOutText: { color: colors.danger, fontSize: typography.label, fontWeight: "700" },
-  disclaimer: { color: colors.muted, fontSize: typography.caption, textAlign: "center", lineHeight: 17, paddingTop: spacing.md },
+  stateCard: { alignItems: "center", gap: spacing.md, paddingVertical: spacing.xl },
+  hint: { color: colors.muted, fontSize: typography.caption, marginTop: -spacing.sm },
+  saveError: { color: colors.danger, fontSize: typography.label, lineHeight: 20, marginTop: spacing.lg },
   saveButton: { marginTop: spacing.lg },
 });

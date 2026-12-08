@@ -1,6 +1,6 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.auth import config
 
@@ -8,6 +8,29 @@ from app.auth import config
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=1, max_length=128)
+
+
+class RegisterRequest(BaseModel):
+    """FR-01. No role field: nobody can register as an administrator (FR-31)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=128)
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
+
+
+class RegisterResponse(BaseModel):
+    email: str
+
+
+class VerifyEmailRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    code: str = Field(min_length=1, max_length=16)
+
+
+class ResendCodeRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
 
 
 class RefreshRequest(BaseModel):
@@ -19,6 +42,7 @@ class UserOut(BaseModel):
 
     id: int
     email: str
+    display_name: str | None
     role: Literal["USER", "ADMIN"]
     account_type: str
 

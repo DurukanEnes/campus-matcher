@@ -1,7 +1,7 @@
 # WBS-11.2 — Staging environment on Render (free tier)
 # Render builds the Dockerfile and deploys every commit on main
 # after the GitHub Actions checks pass.
-# Secrets (DATABASE_URL, JWT_SECRET) are set in the Render dashboard,
+# Secrets (DATABASE_URL, BREVO_API_KEY, ...) are set in the Render dashboard,
 # never in this file.
 
 services:
@@ -32,4 +32,12 @@ services:
         generateValue: true
       # Firebase service-account JSON (FCM push notifications); set in the dashboard.
       - key: FIREBASE_CREDENTIALS_JSON
+        sync: false
+      # WBS-2.1: verification codes are e-mailed through the Brevo HTTP API
+      # (the free tier blocks SMTP). EMAIL_SENDER is a sender verified in Brevo.
+      - key: EMAIL_BACKEND
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_SENDER
         sync: false
