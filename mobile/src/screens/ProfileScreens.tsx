@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { useAuth } from "../auth/AuthContext";
 import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag, Field } from "../components/DesignSystem";
 import type { RootStackParamList } from "../navigation/types";
 import { useProfile } from "../profile/ProfileContext";
@@ -24,6 +25,7 @@ export function ProfileScreen() {
   const navigation = useNavigation<Navigation>();
   const { role, setRole } = usePrototypeData();
   const { profile, status, error, reload } = useProfile();
+  const { signOut } = useAuth();
   return (
     <Page activeTab="Profile" onTabSelect={(tab) => navigation.navigate(tab)}>
       <PageHeader title="Your corner" subtitle="A little about you" />
@@ -42,8 +44,9 @@ export function ProfileScreen() {
         <Chip label="Member" selected={role === "member"} onPress={() => setRole("member")} />
         <Chip label="Administrator" selected={role === "admin"} onPress={() => setRole("admin")} />
       </View>
-      <Pressable onPress={() => Alert.alert("Demo account", "Sign-out is not connected in this prototype.")} style={styles.signOut}>
-        <Text style={styles.signOutText}>Sign out of demo</Text>
+      {/* FR-03: the navigator returns to the Welcome screen once the session is gone. */}
+      <Pressable accessibilityRole="button" onPress={() => void signOut()} style={styles.signOut}>
+        <Text style={styles.signOutText}>Sign out</Text>
       </Pressable>
     </Page>
   );
