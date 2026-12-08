@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { Alert } from "react-native";
 import type { AlertButton } from "react-native";
+import { ProfileProvider } from "../../../mobile/src/profile/ProfileContext";
 import { PrototypeProvider } from "../../../mobile/src/prototype/PrototypeData";
 import ActivityDetailScreen from "../../../mobile/src/screens/ActivityDetailScreen";
 import ActivityFeedScreen from "../../../mobile/src/screens/ActivityFeedScreen";
@@ -134,7 +135,7 @@ describe("reporting (US-13, FR-21)", () => {
     await render(
       <PrototypeProvider>
         <ReportScreen />
-        <ProfileScreen />
+        <ProfileProvider><ProfileScreen /></ProfileProvider>
         <AdminReportsScreen />
       </PrototypeProvider>,
     );
@@ -167,7 +168,7 @@ describe("reporting (US-13, FR-21)", () => {
     await render(
       <PrototypeProvider>
         <ReportScreen />
-        <ProfileScreen />
+        <ProfileProvider><ProfileScreen /></ProfileProvider>
         <AdminReportsScreen />
       </PrototypeProvider>,
     );
@@ -203,7 +204,7 @@ describe("admin review (US-14, FR-22, FR-23)", () => {
   const renderAsAdmin = async (extra?: React.ReactNode) => {
     await render(
       <PrototypeProvider>
-        <ProfileScreen />
+        <ProfileProvider><ProfileScreen /></ProfileProvider>
         <AdminReportsScreen />
         {extra}
       </PrototypeProvider>,
