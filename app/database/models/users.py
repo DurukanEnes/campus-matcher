@@ -68,6 +68,13 @@ class User(Base):
         server_default=text("'PENDING'"),
     )
 
+    # End of a 1-day or 7-day suspension (FR-22, FR-23); NULL with status
+    # SUSPENDED means a permanent suspension.
+    suspended_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -80,6 +87,13 @@ class User(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+    # Read-only view of the profile (display name); written through UserProfile.
+    profile: Mapped["UserProfile | None"] = relationship(viewonly=True, uselist=False)
+
+    @property
+    def display_name(self) -> str | None:
+        return self.profile.full_name if self.profile else None
 
 
 class UserProfile(Base):
