@@ -18,6 +18,8 @@ Connection flow:
     7. When the activity is deleted at 23:59 the server sends {"type": "activity_ended"}
        and closes the socket with CLOSE_ACTIVITY_ENDED.
 
+Before connecting, GET /chats/{chat_id} tells whether the member can write.
+
 Invalid frames get {"type": "error", "code": ..., "message": ...} and the socket stays open.
 """
 
@@ -45,6 +47,18 @@ class MessageOut(BaseModel):
     content: str
     client_message_id: str | None
     created_at: datetime
+
+
+class ChatStatusOut(BaseModel):
+    """What the member may do in the chat; read-only chats keep their history.
+
+    reason_code is None when the member can write, and READ_ONLY otherwise (the
+    cause, such as a block or a suspension, is not shown to the member).
+    """
+
+    chat_id: int
+    can_write: bool
+    reason_code: Literal["READ_ONLY"] | None
 
 
 class AuthFrame(BaseModel):

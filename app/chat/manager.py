@@ -35,15 +35,21 @@ class ConnectionManager:
     def is_online(self, chat_id: int, user_id: int) -> bool:
         return user_id in self._rooms.get(chat_id, {}).values()
 
-    async def send_to_others(self, chat_id: int, sender: WebSocket, frame: dict) -> None:
+    async def send_to_others(self, chat_id: int, sender: WebSocket, frame: dict) -> set[int]:
         """Sends the frame to every other connection of the chat (the partner's
-        devices and the sender's other devices); a broken connection is dropped."""
-        for websocket in [ws for ws in self._rooms.get(chat_id, {}) if ws is not sender]:
+        devices and the sender's other devices); a broken connection is dropped.
+        Returns the ids of the members it was delivered to."""
+        delivered: set[int] = set()
+        for websocket, user_id in [
+            (ws, uid) for ws, uid in self._rooms.get(chat_id, {}).items() if ws is not sender
+        ]:
             try:
                 await websocket.send_json(frame)
+                delivered.add(user_id)
             except Exception:  # noqa: BLE001 - any send failure means a dead connection
                 logger.info("Dropping a broken chat connection of chat %s", chat_id)
                 self.disconnect(chat_id, websocket)
+        return delivered
 
     async def notify_activity_ended(self, chat_ids: Iterable[int]) -> None:
         """Tells the open chat screens that the activity ended, then closes them."""

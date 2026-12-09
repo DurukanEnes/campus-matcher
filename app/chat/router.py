@@ -25,6 +25,7 @@ from app.chat.schemas import (
     CLOSE_UNAUTHENTICATED,
     MAX_FRAME_CHARS,
     AuthFrame,
+    ChatStatusOut,
     MessageOut,
     SendMessageFrame,
     ack_frame,
@@ -139,11 +140,13 @@ async def _handle_message(
     if duplicate:
         return True
 
-    await chat_manager.send_to_others(chat_id, websocket, message_frame(out))
+    delivered = await chat_manager.send_to_others(chat_id, websocket, message_frame(out))
     participants = await run_in_threadpool(get_chat_participants, db, chat_id)
     if participants is not None:
         partner_id = participants[1] if participants[0] == user_id else participants[0]
-        if not chat_manager.is_online(chat_id, partner_id):
+        # Push only if the message did not reach the partner live; whether they
+        # are still connected a moment later does not matter.
+        if partner_id not in delivered:
             await run_in_threadpool(_notify_partner, db, partner_id, chat_id)
     await run_in_threadpool(db.rollback)
     return True
@@ -166,9 +169,10 @@ async def chat_socket(websocket: WebSocket, chat_id: int, db: DbSession) -> None
         await websocket.close(code=CLOSE_FORBIDDEN)
         return
 
-    await websocket.send_json(auth_ok_frame())
+    # Register before answering: once the client has auth_ok, the member counts as online.
     chat_manager.connect(chat_id, user_id, websocket)
     try:
+        await websocket.send_json(auth_ok_frame())
         while True:
             frame = _decode(await websocket.receive_text())
             frame_type = parse_frame_type(frame)
@@ -185,6 +189,26 @@ async def chat_socket(websocket: WebSocket, chat_id: int, db: DbSession) -> None
         chat_manager.disconnect(chat_id, websocket)
 
 
+def _readable_access(db, chat_id: int, user_id: int):
+    access = resolve_chat_access(db, chat_id, user_id)
+    if access is None:
+        raise auth_exception(404, "CHAT_NOT_FOUND", "This chat does not exist.")
+    if not access.can_read:
+        raise auth_exception(403, "CHAT_FORBIDDEN", "You are not a member of this chat.")
+    return access
+
+
+@router.get("/chats/{chat_id}", response_model=ChatStatusOut)
+def get_chat_status(chat_id: int, user: CurrentUser, db: DbSession):
+    """Whether the member can write, so the app can show a read-only chat on open."""
+    access = _readable_access(db, chat_id, user.id)
+    return ChatStatusOut(
+        chat_id=chat_id,
+        can_write=access.can_write,
+        reason_code=None if access.can_write else "READ_ONLY",
+    )
+
+
 @router.get("/chats/{chat_id}/messages", response_model=list[MessageOut])
 def get_messages(
     chat_id: int,
@@ -194,9 +218,5 @@ def get_messages(
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
 ):
     """Messages after `after_id`: the first load and the catch-up after a reconnect."""
-    access = resolve_chat_access(db, chat_id, user.id)
-    if access is None:
-        raise auth_exception(404, "CHAT_NOT_FOUND", "This chat does not exist.")
-    if not access.can_read:
-        raise auth_exception(403, "CHAT_FORBIDDEN", "You are not a member of this chat.")
+    _readable_access(db, chat_id, user.id)
     return service.list_messages(db, chat_id, after_id, limit)

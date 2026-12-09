@@ -4,6 +4,7 @@ persistence, de-duplication, push for an offline member, and the end of the day.
 import asyncio
 import time as clock
 from datetime import date
+from datetime import time as clock_time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,7 +20,7 @@ from app.chat.schemas import (
     CLOSE_UNAUTHENTICATED,
 )
 from app.database.dependencies import get_db
-from app.database.models import Message
+from app.database.models import ActivityPost, Block, Chat, JoinRequest, Message
 
 
 @pytest.fixture
@@ -404,3 +405,159 @@ def test_a_deleted_chat_cannot_be_opened_again(ws_client, make_chat, token_for, 
     with ws_client.websocket_connect(f"/ws/chats/{chat_id}") as ws:
         ws.send_json({"type": "auth", "token": token})
         assert expect_close(ws) == CLOSE_CHAT_NOT_FOUND
+
+
+# --- chat access rules (WBS-6.1: join requests and matches) ----------------------
+
+
+def _open_post(db, make_user, make_venue):
+    owner = make_user(email="owner2@itu.edu.tr", display_name="Owner2")
+    venue = make_venue(name="Gym")
+    post = ActivityPost(
+        owner_id=owner.id,
+        category_id=venue.category_id,
+        venue_id=venue.id,
+        planned_date=date.today(),
+        start_time=clock_time(10, 0),
+        end_time=clock_time(11, 0),
+        status="OPEN",
+    )
+    db.add(post)
+    db.commit()
+    return owner, post
+
+
+def test_a_chat_opens_only_after_the_owner_accepts_a_request(
+    ws_client, db, make_user, make_venue, auth_headers, token_for, pushes
+):
+    owner, post = _open_post(db, make_user, make_venue)
+    chosen = make_user(email="chosen@itu.edu.tr", display_name="Chosen")
+    other = make_user(email="other@itu.edu.tr", display_name="Other")
+    for member, text in ((chosen, "Count me in"), (other, "Me too")):
+        response = ws_client.post(
+            f"/activities/{post.id}/requests",
+            json={"request_message": text},
+            headers=auth_headers(member),
+        )
+        assert response.status_code == 201
+
+    assert db.query(Chat).count() == 0  # pending requests have no chat
+    chosen_request = db.query(JoinRequest).filter_by(requester_id=chosen.id).one()
+
+    accepted = ws_client.post(
+        f"/requests/{chosen_request.id}/accept", headers=auth_headers(owner)
+    )
+    assert accepted.status_code == 200
+    chat_id = accepted.json()["chat_id"]
+
+    history = ws_client.get(f"/chats/{chat_id}/messages", headers=auth_headers(owner))
+    assert [m["content"] for m in history.json()] == ["Count me in"]
+    # the declined requester has no part in the chat
+    assert ws_client.get(f"/chats/{chat_id}", headers=auth_headers(other)).status_code == 403
+    with ws_client.websocket_connect(f"/ws/chats/{chat_id}") as ws:
+        ws.send_json({"type": "auth", "token": token_for(other)})
+        assert expect_close(ws) == CLOSE_FORBIDDEN
+    with (
+        ws_client.websocket_connect(f"/ws/chats/{chat_id}") as owner_ws,
+        ws_client.websocket_connect(f"/ws/chats/{chat_id}") as chosen_ws,
+    ):
+        authenticate(owner_ws, token_for(owner))
+        authenticate(chosen_ws, token_for(chosen))
+        send_message(owner_ws, "c-1", "Second floor?")
+        assert chosen_ws.receive_json()["message"]["content"] == "Second floor?"
+
+
+def test_a_pending_request_has_no_chat(ws_client, db, make_user, make_venue, auth_headers):
+    owner, post = _open_post(db, make_user, make_venue)
+    requester = make_user(email="asker@itu.edu.tr")
+    ws_client.post(
+        f"/activities/{post.id}/requests",
+        json={"request_message": "Hi"},
+        headers=auth_headers(requester),
+    )
+
+    assert ws_client.get("/chats/1", headers=auth_headers(owner)).status_code == 404
+
+
+def test_a_member_who_loses_access_while_connected_cannot_send_or_receive(
+    ws_client, make_chat, token_for, db
+):
+    ctx = make_chat()
+    with (
+        ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as owner_ws,
+        ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as requester_ws,
+    ):
+        authenticate(owner_ws, token_for(ctx.owner))
+        authenticate(requester_ws, token_for(ctx.requester))
+
+        db.add(Block(blocker_id=ctx.owner.id, blocked_id=ctx.requester.id))
+        db.commit()
+
+        send_message(requester_ws, "c-1", "Hello?")
+        assert expect_close(requester_ws) == CLOSE_FORBIDDEN
+        send_message(owner_ws, "c-2", "Hello?")
+        assert expect_close(owner_ws) == CLOSE_FORBIDDEN
+
+    assert db.query(Message).filter(Message.client_message_id.isnot(None)).count() == 0
+
+
+def test_a_cancelled_match_is_read_only_over_the_socket_and_the_api(
+    ws_client, make_chat, token_for, auth_headers, db
+):
+    ctx = make_chat()
+    with ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as ws:
+        authenticate(ws, token_for(ctx.owner))
+        db.get(JoinRequest, ctx.match.join_request_id).status = "CANCELLED"
+        ctx.post.status = "OPEN"
+        db.commit()
+
+        send_message(ws, "c-1", "Still there?")
+        error = ws.receive_json()
+        assert (error["type"], error["code"]) == ("error", "CHAT_READ_ONLY")
+
+    headers = auth_headers(ctx.owner)
+    status = ws_client.get(f"/chats/{ctx.chat.id}", headers=headers)
+    assert status.json() == {"chat_id": ctx.chat.id, "can_write": False, "reason_code": "READ_ONLY"}
+    history = ws_client.get(f"/chats/{ctx.chat.id}/messages", headers=headers)
+    assert [m["content"] for m in history.json()] == ["Can I join you?"]
+    assert db.query(Message).filter(Message.client_message_id.isnot(None)).count() == 0
+
+
+def test_a_suspended_partner_stops_the_other_member_from_writing(
+    ws_client, make_chat, token_for, db
+):
+    ctx = make_chat()
+    with ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as ws:
+        authenticate(ws, token_for(ctx.owner))
+        ctx.requester.status = "SUSPENDED"
+        db.commit()
+
+        send_message(ws, "c-1", "Are you there?")
+        assert ws.receive_json()["code"] == "CHAT_READ_ONLY"
+
+
+def test_chat_status_for_a_live_match_and_for_outsiders(
+    ws_client, make_chat, make_user, auth_headers
+):
+    ctx = make_chat()
+    stranger = make_user(email="stranger@itu.edu.tr")
+
+    live = ws_client.get(f"/chats/{ctx.chat.id}", headers=auth_headers(ctx.requester))
+
+    assert live.json() == {"chat_id": ctx.chat.id, "can_write": True, "reason_code": None}
+    assert ws_client.get(f"/chats/{ctx.chat.id}", headers=auth_headers(stranger)).status_code == 403
+    assert ws_client.get("/chats/9999", headers=auth_headers(stranger)).status_code == 404
+    assert ws_client.get(f"/chats/{ctx.chat.id}").status_code == 401
+
+
+def test_a_block_does_not_reveal_itself_in_the_status_answer(
+    ws_client, make_chat, auth_headers, db
+):
+    ctx = make_chat()
+    db.add(Block(blocker_id=ctx.owner.id, blocked_id=ctx.requester.id))
+    db.commit()
+
+    response = ws_client.get(f"/chats/{ctx.chat.id}", headers=auth_headers(ctx.requester))
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "CHAT_FORBIDDEN"
