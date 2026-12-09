@@ -1,47 +1,13 @@
 // In-memory authentication service for WBS-2.3a (UI with mock data).
 // It follows the auth rules of FR-01 to FR-03 and the users / email_verifications
-// tables; WBS-2.3b replaces it with an Axios implementation of the same interface.
+// tables. Since WBS-2.3b it is the demo mode of the app: it is used when no API
+// address is configured (see auth/defaultAuth.ts); apiAuthService.ts talks to the API.
 
-import { isItuEmail, isValidPassword, normalizeEmail, type RegistrationInput } from "./validation";
+import { AuthError, type AuthService, type AuthSession, type AuthUser } from "./types";
+import { isItuEmail, isValidPassword, normalizeEmail } from "./validation";
 
-export type AuthUser = {
-  id: number;
-  email: string;
-  displayName: string;
-  role: "USER" | "ADMIN";
-};
-
-export type AuthSession = {
-  accessToken: string;
-  user: AuthUser;
-};
-
-export type AuthErrorCode =
-  | "INVALID_EMAIL_DOMAIN"
-  | "WEAK_PASSWORD"
-  | "EMAIL_TAKEN"
-  | "INVALID_CODE"
-  | "CODE_EXPIRED"
-  | "TOO_MANY_ATTEMPTS"
-  | "INVALID_CREDENTIALS"
-  | "EMAIL_NOT_VERIFIED";
-
-export class AuthError extends Error {
-  readonly code: AuthErrorCode;
-
-  constructor(code: AuthErrorCode) {
-    super(code);
-    this.name = "AuthError";
-    this.code = code;
-  }
-}
-
-export interface AuthService {
-  register(input: RegistrationInput): Promise<{ email: string }>;
-  verifyEmail(email: string, code: string): Promise<AuthSession>;
-  resendCode(email: string): Promise<void>;
-  login(email: string, password: string): Promise<AuthSession>;
-}
+export { AuthError } from "./types";
+export type { AuthErrorCode, AuthService, AuthSession, AuthUser } from "./types";
 
 type StoredUser = AuthUser & { password: string; verified: boolean };
 type PendingCode = { code: string; issuedAt: number; wrongAttempts: number };
@@ -49,6 +15,9 @@ type PendingCode = { code: string; issuedAt: number; wrongAttempts: number };
 // FR-02 (v1.1): a code is valid for 10 minutes and for at most 5 wrong attempts.
 export const CODE_VALIDITY_MS = 10 * 60 * 1000;
 export const MAX_WRONG_ATTEMPTS = 5;
+
+// Same lifetime as the API's access tokens (app/auth/config.py).
+export const ACCESS_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 export const DEMO_ACCOUNT = { email: "demo@itu.edu.tr", password: "campus123" };
 
@@ -69,10 +38,21 @@ export function createMockAuthService(
     return user;
   };
 
-  const toSession = ({ password: _password, verified: _verified, ...user }: StoredUser): AuthSession => ({
-    accessToken: `mock-token-${user.id}-${Date.now()}`,
-    user,
-  });
+  // Refresh tokens of this app run; each refresh replaces the old one, like the API.
+  const refreshTokens = new Map<string, string>();
+  let nextToken = 1;
+
+  const toSession = ({ password: _password, verified: _verified, ...user }: StoredUser): AuthSession => {
+    const refreshToken = `mock-refresh-${nextToken++}`;
+    refreshTokens.set(refreshToken, user.email);
+    return {
+      accessToken: `mock-token-${user.id}-${Date.now()}`,
+      refreshToken,
+      // Wall-clock time, like a real token; `now` only drives the code rules.
+      expiresAt: Date.now() + ACCESS_TOKEN_TTL_MS,
+      user: user satisfies AuthUser,
+    };
+  };
 
   addUser(DEMO_ACCOUNT.email, "Demo Member", DEMO_ACCOUNT.password, true);
 
@@ -114,6 +94,18 @@ export function createMockAuthService(
       if (!user || user.password !== password) throw new AuthError("INVALID_CREDENTIALS");
       if (!user.verified) throw new AuthError("EMAIL_NOT_VERIFIED");
       return toSession(user);
+    },
+
+    async refresh(refreshToken) {
+      const email = refreshTokens.get(refreshToken);
+      const user = email ? users.get(email) : undefined;
+      if (!user) throw new AuthError("SESSION_EXPIRED");
+      refreshTokens.delete(refreshToken);
+      return toSession(user);
+    },
+
+    async logout(refreshToken) {
+      refreshTokens.delete(refreshToken);
     },
   };
 }

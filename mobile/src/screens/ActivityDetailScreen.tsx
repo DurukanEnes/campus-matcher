@@ -1,10 +1,12 @@
-import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { Avatar, Button, Card, Field, Page, PageHeader, Tag } from "../components/DesignSystem";
+import { useJoinActivityApi, type JoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { CURRENT_MEMBER_ID, checkJoinRequest, usePrototypeData } from "../prototype/PrototypeData";
+import type { Activity, SendRequestResult } from "../prototype/PrototypeData";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 
@@ -15,10 +17,41 @@ export default function ActivityDetailScreen() {
   const navigation = useNavigation<Navigation>();
   const route = useRoute<DetailRoute>();
   const { activities, requests, sendRequest, blockedIds, members } = usePrototypeData();
+  const api = useJoinActivityApi();
   const [message, setMessage] = useState("Hi! I’d love to join you.");
-  const activity = activities.find((item) => item.id === route.params.activityId);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const activityId = route.params.activityId;
+  const activity = api ? api.activities[activityId] : activities.find((item) => item.id === activityId);
 
-  if (!activity || members[activity.hostId]?.status === "suspended") {
+  // A post that isn't in the feed can still be one of the member's own posts.
+  const [lookedUp, setLookedUp] = useState(false);
+  const loadActivity = api?.loadActivity;
+  const needsLookup = Boolean(loadActivity) && !activity && !lookedUp;
+  useEffect(() => {
+    if (!needsLookup || !loadActivity) return;
+    let active = true;
+    loadActivity(activityId).finally(() => {
+      if (active) setLookedUp(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activityId, loadActivity, needsLookup]);
+
+  if (needsLookup) {
+    return (
+      <Page showTabs={false}>
+        <PageHeader title="A plan worth joining" subtitle="Activity details" onBack={() => navigation.goBack()} />
+        <View style={styles.loading}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={styles.stateBody}>Loading the plan…</Text>
+        </View>
+      </Page>
+    );
+  }
+
+  if (!activity || (!api && members[activity.hostId]?.status === "suspended")) {
     return (
       <Page showTabs={false}>
         <PageHeader title="Plan not found" subtitle="It may have ended or been removed" onBack={() => navigation.goBack()} />
@@ -27,12 +60,26 @@ export default function ActivityDetailScreen() {
     );
   }
 
-  const requestState = checkJoinRequest(activities, requests, activity.id, { blockedIds, members });
+  const requestState = api
+    ? apiRequestState(api, activity)
+    : checkJoinRequest(activities, requests, activity.id, { blockedIds, members });
+  // Member profiles, blocking, and reports are connected in WBS-8.2b.
+  const canOpenHost = !api && activity.hostId !== CURRENT_MEMBER_ID;
+  const hostDepartment = api ? "" : members[activity.hostId]?.department ?? "";
 
-  const request = () => {
-    if (sendRequest(activity.id, message.trim()) === "sent") {
-      navigation.navigate("Requests", { tab: "Sent" });
+  const request = async () => {
+    if (!api) {
+      if (sendRequest(activity.id, message.trim()) === "sent") {
+        navigation.navigate("Requests", { tab: "Sent" });
+      }
+      return;
     }
+    setSending(true);
+    setSendError(null);
+    const outcome = await api.sendRequest(activity.id, message);
+    setSending(false);
+    if (outcome.error) setSendError(outcome.error);
+    else if (outcome.result === "sent") navigation.navigate("Requests", { tab: "Sent" });
   };
 
   return (
@@ -49,16 +96,16 @@ export default function ActivityDetailScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`View ${activity.host}'s profile`}
-          disabled={activity.hostId === CURRENT_MEMBER_ID}
+          disabled={!canOpenHost}
           onPress={() => navigation.navigate("MemberProfile", { memberId: activity.hostId })}
           style={styles.hostRow}
         >
           <Avatar initials={activity.initials} size={44} tone="peach" />
           <View style={styles.hostText}>
             <Text style={styles.hostName}>{activity.host}</Text>
-            <Text style={styles.hostSubtitle}>{members[activity.hostId]?.department ?? "İTÜ member"} · İTÜ member</Text>
+            <Text style={styles.hostSubtitle}>{hostDepartment ? `${hostDepartment} · İTÜ member` : "İTÜ member"}</Text>
           </View>
-          {activity.hostId !== CURRENT_MEMBER_ID ? <Text style={styles.hostChevron}>›</Text> : null}
+          {canOpenHost ? <Text style={styles.hostChevron}>›</Text> : null}
         </Pressable>
       </Card>
 
@@ -82,7 +129,13 @@ export default function ActivityDetailScreen() {
             />
           </Card>
           <View style={styles.actions}>
-            <Button label="Send join request" icon="↗" onPress={request} disabled={!message.trim()} />
+            {sendError ? <Text accessibilityRole="alert" style={styles.error}>{sendError}</Text> : null}
+            <Button
+              label={sending ? "Sending…" : "Send join request"}
+              icon="↗"
+              onPress={() => void request()}
+              disabled={!message.trim() || sending}
+            />
           </View>
         </>
       ) : (
@@ -100,7 +153,7 @@ export default function ActivityDetailScreen() {
           )}
         </Card>
       )}
-      {requestState !== "own-post" ? (
+      {requestState !== "own-post" && !api ? (
         <Button
           label="Report this plan"
           variant="quiet"
@@ -112,7 +165,16 @@ export default function ActivityDetailScreen() {
   );
 }
 
-const stateCopy: Record<Exclude<ReturnType<typeof checkJoinRequest>, "sent">, { title: string; body: string }> = {
+/** FR-13 with the API: the server has the final word, so a refused request is remembered per post. */
+function apiRequestState(api: JoinActivityApi, activity: Activity): SendRequestResult {
+  if (activity.hostId === api.meId) return "own-post";
+  const outcome = api.outcomes[activity.id];
+  if (outcome) return outcome;
+  if (activity.status !== "open") return "closed";
+  return api.sent.some((request) => request.activityId === activity.id) ? "duplicate" : "sent";
+}
+
+const stateCopy: Record<Exclude<SendRequestResult, "sent">, { title: string; body: string }> = {
   "own-post": { title: "This is your plan", body: "Requests from other members will appear in your inbox." },
   duplicate: { title: "Request sent", body: "You already asked to join. The host will accept or decline soon." },
   blocked: { title: "You blocked this member", body: "You can't send requests to members you've blocked. Unblock them to join." },
@@ -142,5 +204,7 @@ const styles = StyleSheet.create({
   stateCard: { gap: spacing.sm, marginTop: spacing.xl },
   stateTitle: { color: colors.ink, fontSize: typography.body, fontWeight: "700" },
   stateBody: { color: colors.muted, fontSize: typography.label, lineHeight: 20, marginBottom: spacing.sm },
+  loading: { alignItems: "center", gap: spacing.md, paddingVertical: spacing.xxxl },
+  error: { color: colors.danger, fontSize: typography.label, lineHeight: 20 },
   footnote: { color: colors.muted, fontSize: typography.caption, textAlign: "center", lineHeight: 17, marginTop: spacing.md },
 });

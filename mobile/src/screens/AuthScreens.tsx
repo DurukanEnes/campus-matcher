@@ -3,7 +3,7 @@ import { useNavigation, useRoute, type RouteProp } from "@react-navigation/nativ
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { StyleSheet, Text } from "react-native";
 import { useAuth } from "../auth/AuthContext";
-import { AuthError, type AuthErrorCode } from "../auth/mockAuthService";
+import { AuthError, type AuthErrorCode } from "../auth/types";
 import {
   normalizeEmail,
   PASSWORD_RULE,
@@ -20,26 +20,36 @@ import { colors, radii, spacing, typography } from "../theme/tokens";
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
 
+const unexpectedError = "Something went wrong. Please try again.";
+
+// NFR-09: every message says what went wrong and how to go on.
 const errorMessages: Record<AuthErrorCode, string> = {
   INVALID_EMAIL_DOMAIN: "Only @itu.edu.tr addresses can register.",
   WEAK_PASSWORD: PASSWORD_RULE,
   EMAIL_TAKEN: "An account with this e-mail already exists. Log in instead.",
+  EMAIL_UNAVAILABLE: "We couldn't send the code right now. Try again in a few minutes.",
   INVALID_CODE: "The code is wrong or expired. Use the latest code or request a new one.",
   CODE_EXPIRED: "This code has expired. Request a new code.",
   TOO_MANY_ATTEMPTS: "Too many wrong codes. Request a new code.",
+  CODE_RATE_LIMITED: "Wait a minute before requesting another code.",
   INVALID_CREDENTIALS: "E-mail or password is wrong.",
   EMAIL_NOT_VERIFIED: "Verify your e-mail before logging in.",
+  ACCOUNT_SUSPENDED: "This account is suspended. You can log in again when the suspension ends.",
+  SESSION_EXPIRED: "Your session has ended. Log in again.",
+  NETWORK_ERROR: "Can't reach CampusMatcher. Check your connection and try again.",
+  UNKNOWN: unexpectedError,
 };
-
-const unexpectedError = "Something went wrong. Please try again.";
 
 function errorCode(error: unknown): AuthErrorCode | undefined {
   return error instanceof AuthError ? error.code : undefined;
 }
 
 function messageFor(error: unknown): string {
-  const code = errorCode(error);
-  return code ? errorMessages[code] : unexpectedError;
+  if (!(error instanceof AuthError)) return unexpectedError;
+  if (error.code === "CODE_RATE_LIMITED" && error.retryAfterSeconds) {
+    return `Wait ${error.retryAfterSeconds} seconds before requesting another code.`;
+  }
+  return errorMessages[error.code];
 }
 
 const goHome = (navigation: Navigation) => navigation.reset({ index: 0, routes: [{ name: "Home" }] });
@@ -150,7 +160,7 @@ export function VerifyEmailScreen() {
 
 export function LoginScreen() {
   const navigation = useNavigation<Navigation>();
-  const { service, signIn } = useAuth();
+  const { mode, service, signIn } = useAuth();
   const [form, setForm] = useState<LoginInput>({ email: "", password: "" });
   const [errors, setErrors] = useState<FieldErrors<LoginInput>>({});
   const [formError, setFormError] = useState<string>();
@@ -192,7 +202,9 @@ export function LoginScreen() {
       <Text accessibilityRole="link" style={styles.switch} onPress={() => navigation.navigate("Register")}>
         New to CampusMatcher? Create an account
       </Text>
-      <Text style={styles.disclaimer}>Mock data · Sign-in connects to the API in WBS-2.3b.</Text>
+      {mode === "demo" ? (
+        <Text style={styles.disclaimer}>Demo mode · no server is set up, so try demo@itu.edu.tr / campus123.</Text>
+      ) : null}
     </Page>
   );
 }

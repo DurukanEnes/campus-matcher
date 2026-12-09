@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag } from "../components/DesignSystem";
+import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { getHiddenMemberIds, usePrototypeData } from "../prototype/PrototypeData";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, radii, spacing, typography } from "../theme/tokens";
@@ -17,8 +18,35 @@ export default function RequestsScreen() {
   const { activities, requests, updateRequest, members, blockedIds } = usePrototypeData();
   const route = useRoute<RequestsRoute>();
   const [tab, setTab] = useState<RequestTab>(route.params?.tab ?? "Incoming");
+  // WBS-5.3b: with the API, incoming requests come from the member's own posts.
+  const api = useJoinActivityApi();
+  const loadIncoming = api?.loadIncoming;
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  useEffect(() => {
+    if (tab === "Incoming") loadIncoming?.();
+  }, [loadIncoming, tab]);
+
+  const findActivity = (activityId: string) =>
+    api ? api.activities[activityId] : activities.find((item) => item.id === activityId);
+  const respond = async (requestId: string, accept: boolean) => {
+    if (!api) {
+      updateRequest(requestId, accept ? "accepted" : "declined");
+      if (accept) navigation.navigate("Chat", { requestId });
+      return;
+    }
+    setBusyId(requestId);
+    setActionError(null);
+    setActionError(await api.respond(requestId, accept));
+    setBusyId(null);
+  };
+  const inbox = api?.incoming;
+  const inboxLoading = tab === "Incoming" && inbox !== undefined && inbox.requests.length === 0 && inbox.status !== "ready" && inbox.status !== "error";
+  const inboxFailed = tab === "Incoming" && inbox !== undefined && inbox.requests.length === 0 && inbox.status === "error";
+
   const visibleRequests = useMemo(
     () => {
+      if (api) return tab === "Incoming" ? api.incoming.requests : api.sent;
       // FR-20: requests from blocked or suspended members are not shown to the post owner.
       const hidden = getHiddenMemberIds(members, blockedIds);
       return requests.filter((request) =>
@@ -27,7 +55,7 @@ export default function RequestsScreen() {
           : request.direction === "outgoing",
       );
     },
-    [blockedIds, members, requests, tab],
+    [api, blockedIds, members, requests, tab],
   );
 
   return (
@@ -38,8 +66,21 @@ export default function RequestsScreen() {
           <Chip key={name} label={name} selected={tab === name} onPress={() => setTab(name)} />
         ))}
       </View>
-      {visibleRequests.length ? visibleRequests.map((request) => {
-        const activity = activities.find((item) => item.id === request.activityId);
+      {actionError ? <Text accessibilityRole="alert" style={styles.error}>{actionError}</Text> : null}
+      {inboxLoading ? (
+        <View style={styles.empty}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={styles.emptyCopy}>Loading your requests…</Text>
+        </View>
+      ) : inboxFailed ? (
+        <View style={styles.empty}>
+          <Text style={styles.emptyTitle}>We couldn’t load your requests</Text>
+          <Text style={styles.emptyCopy}>{inbox?.error}</Text>
+          <Button label="Try again" variant="secondary" onPress={() => loadIncoming?.()} />
+        </View>
+      ) : visibleRequests.length ? visibleRequests.map((request) => {
+        const activity = findActivity(request.activityId);
+        const busy = busyId === request.id;
         const isPending = request.status === "pending";
         const isIncoming = request.direction === "incoming";
         return (
@@ -48,6 +89,7 @@ export default function RequestsScreen() {
               <Avatar initials={request.initials} size={46} tone={isIncoming ? "lavender" : "green"} />
               <Pressable
                 accessibilityRole="button"
+                disabled={Boolean(api)}
                 accessibilityLabel={`View ${isIncoming ? request.requester : activity?.host ?? "host"}'s profile`}
                 onPress={() =>
                   navigation.navigate("MemberProfile", {
@@ -74,17 +116,18 @@ export default function RequestsScreen() {
             {isPending && isIncoming ? (
               <View style={styles.actions}>
                 <Button
-                  label="Accept & open chat"
+                  label={api ? (busy ? "Accepting…" : "Accept") : "Accept & open chat"}
                   icon="✓"
-                  onPress={() => {
-                    updateRequest(request.id, "accepted");
-                    navigation.navigate("Chat", { requestId: request.id });
-                  }}
+                  disabled={busyId !== null}
+                  onPress={() => void respond(request.id, true)}
                 />
-                <Button label="Decline" variant="quiet" onPress={() => updateRequest(request.id, "declined")} />
+                <Button label="Decline" variant="quiet" disabled={busyId !== null} onPress={() => void respond(request.id, false)} />
               </View>
             ) : request.status === "pending" ? (
               <Text style={styles.waiting}>Waiting for {activity?.host ?? "the host"} to answer.</Text>
+            ) : request.status === "accepted" && api ? (
+              // The activity chat is connected in WBS-6.2b.
+              <Text style={styles.waiting}>You’re matched for this plan.</Text>
             ) : request.status === "accepted" ? (
               <Button label="Open activity chat" variant="secondary" onPress={() => navigation.navigate("Chat", { requestId: request.id })} />
             ) : null}
@@ -97,6 +140,9 @@ export default function RequestsScreen() {
           <Text style={styles.emptyCopy}>When someone reaches out, you’ll find it here.</Text>
         </View>
       )}
+      {api && tab === "Sent" ? (
+        <Text style={styles.footnote}>Requests you send from this device appear here.</Text>
+      ) : null}
       <SectionTitle title="A note on matching" />
       <Text style={styles.footnote}>A match is for one activity only. There are no friend requests or lasting connections.</Text>
     </Page>
@@ -120,5 +166,6 @@ const styles = StyleSheet.create({
   emptyGlyph: { color: colors.primary, fontSize: 30, marginBottom: spacing.md },
   emptyTitle: { color: colors.ink, fontSize: typography.heading, fontWeight: "700", textAlign: "center" },
   emptyCopy: { color: colors.muted, fontSize: typography.label, lineHeight: 20, textAlign: "center", marginTop: spacing.sm },
+  error: { color: colors.danger, fontSize: typography.label, lineHeight: 20, marginBottom: spacing.md },
   footnote: { color: colors.muted, fontSize: typography.label, lineHeight: 21, marginTop: spacing.sm },
 });

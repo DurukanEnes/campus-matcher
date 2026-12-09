@@ -68,6 +68,13 @@ class User(Base):
         server_default=text("'PENDING'"),
     )
 
+    # End of a 1-day or 7-day suspension (FR-22, FR-23); NULL with status
+    # SUSPENDED means a permanent suspension.
+    suspended_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
