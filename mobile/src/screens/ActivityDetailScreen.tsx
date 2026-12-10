@@ -63,8 +63,7 @@ export default function ActivityDetailScreen() {
   const requestState = api
     ? apiRequestState(api, activity)
     : checkJoinRequest(activities, requests, activity.id, { blockedIds, members });
-  // Member profiles, blocking, and reports are connected in WBS-8.2b.
-  const canOpenHost = !api && activity.hostId !== CURRENT_MEMBER_ID;
+  const canOpenHost = activity.hostId !== (api ? api.meId : CURRENT_MEMBER_ID);
   const hostDepartment = api ? "" : members[activity.hostId]?.department ?? "";
 
   const request = async () => {
@@ -153,7 +152,7 @@ export default function ActivityDetailScreen() {
           )}
         </Card>
       )}
-      {requestState !== "own-post" && !api ? (
+      {requestState !== "own-post" ? (
         <Button
           label="Report this plan"
           variant="quiet"

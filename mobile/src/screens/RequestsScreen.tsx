@@ -89,7 +89,6 @@ export default function RequestsScreen() {
               <Avatar initials={request.initials} size={46} tone={isIncoming ? "lavender" : "green"} />
               <Pressable
                 accessibilityRole="button"
-                disabled={Boolean(api)}
                 accessibilityLabel={`View ${isIncoming ? request.requester : activity?.host ?? "host"}'s profile`}
                 onPress={() =>
                   navigation.navigate("MemberProfile", {

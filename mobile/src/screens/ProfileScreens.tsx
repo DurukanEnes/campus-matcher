@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { useAuth } from "../auth/AuthContext";
 import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag, Field } from "../components/DesignSystem";
 import type { RootStackParamList } from "../navigation/types";
+import { useModerationApi } from "../moderation/ModerationContext";
 import { useProfile } from "../profile/ProfileContext";
 import {
   ACTIVITY_CATEGORIES,
@@ -26,6 +27,9 @@ export function ProfileScreen() {
   const { role, setRole } = usePrototypeData();
   const { profile, status, error, reload } = useProfile();
   const { signOut } = useAuth();
+  // With the API the administrator role comes from the session (FR-04); the demo keeps its role switch.
+  const moderation = useModerationApi();
+  const isAdmin = moderation ? moderation.isAdmin : role === "admin";
   return (
     <Page activeTab="Profile" onTabSelect={(tab) => navigation.navigate(tab)}>
       <PageHeader title="Your corner" subtitle="A little about you" />
@@ -36,14 +40,18 @@ export function ProfileScreen() {
       )}
       <SectionTitle title="Safety & account" />
       <MenuRow label="Blocked accounts" detail="Manage who can contact you" icon="⊘" onPress={() => navigation.navigate("Safety")} />
-      {role === "admin" ? (
+      {isAdmin ? (
         <MenuRow label="Review reports" detail="Administrator · moderation" icon="▤" onPress={() => navigation.navigate("AdminReports")} />
       ) : null}
-      <SectionTitle title="Prototype role" />
-      <View style={styles.chips}>
-        <Chip label="Member" selected={role === "member"} onPress={() => setRole("member")} />
-        <Chip label="Administrator" selected={role === "admin"} onPress={() => setRole("admin")} />
-      </View>
+      {moderation ? null : (
+        <>
+          <SectionTitle title="Prototype role" />
+          <View style={styles.chips}>
+            <Chip label="Member" selected={role === "member"} onPress={() => setRole("member")} />
+            <Chip label="Administrator" selected={role === "admin"} onPress={() => setRole("admin")} />
+          </View>
+        </>
+      )}
       {/* FR-03: the navigator returns to the Welcome screen once the session is gone. */}
       <Pressable accessibilityRole="button" onPress={() => void signOut()} style={styles.signOut}>
         <Text style={styles.signOutText}>Sign out</Text>
