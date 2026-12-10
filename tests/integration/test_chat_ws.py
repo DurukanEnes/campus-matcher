@@ -7,7 +7,10 @@ from datetime import date
 from datetime import time as clock_time
 
 import pytest
+from conftest import _sqlite_metadata
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
 from starlette.websockets import WebSocketDisconnect
 
 from app import main
@@ -24,14 +27,46 @@ from app.database.models import ActivityPost, Block, Chat, JoinRequest, Message
 
 
 @pytest.fixture
+def db(tmp_path):
+    """Use separate SQLite connections so concurrent sessions do not share a transaction."""
+    engine = create_engine(
+        f"sqlite:///{(tmp_path / 'websocket.sqlite').as_posix()}",
+        connect_args={"check_same_thread": False, "timeout": 10},
+    )
+
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(connection, _record):
+        connection.execute("PRAGMA foreign_keys=ON")
+
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+    _sqlite_metadata().create_all(engine)
+    session = sessionmaker(bind=engine, autoflush=False)()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+@pytest.fixture
 def ws_client(db, monkeypatch):
-    """One TestClient session, so every socket runs in the same event loop."""
+    """One event loop, but an independent database session for every connection."""
 
     async def idle():
         await asyncio.sleep(3600)
 
     monkeypatch.setattr(main.cleanup, "run_forever", idle)
-    main.app.dependency_overrides[get_db] = lambda: db
+    new_session = sessionmaker(bind=db.get_bind(), autoflush=False)
+
+    def get_test_db():
+        session = new_session()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    main.app.dependency_overrides[get_db] = get_test_db
     with TestClient(main.app) as client:
         yield client
     main.app.dependency_overrides.clear()
@@ -116,7 +151,7 @@ def test_both_members_can_talk_back_and_forth(ws_client, make_chat, token_for):
         assert owner_ws.receive_json()["type"] == "ack"
 
 
-def test_messages_of_another_chat_are_not_delivered(ws_client, make_chat, token_for):
+def test_messages_of_another_chat_are_not_delivered(ws_client, make_chat, token_for, db):
     first = make_chat()
     second = make_chat(owner_email="o2@itu.edu.tr", requester_email="r2@itu.edu.tr")
     with (
@@ -127,9 +162,14 @@ def test_messages_of_another_chat_are_not_delivered(ws_client, make_chat, token_
         authenticate(second_ws, token_for(second.owner))
 
         send_message(first_ws, "c-1", "Only for the first chat")
-        assert first_ws.receive_json()["type"] == "ack"
         send_message(second_ws, "c-2", "Only for the second chat")
+        assert first_ws.receive_json()["type"] == "ack"
         assert second_ws.receive_json()["type"] == "ack"
+
+    first_messages = db.query(Message).filter_by(chat_id=first.chat.id).order_by(Message.id).all()
+    second_messages = db.query(Message).filter_by(chat_id=second.chat.id).order_by(Message.id).all()
+    assert [message.content for message in first_messages] == ["Can I join you?", "Only for the first chat"]
+    assert [message.content for message in second_messages] == ["Can I join you?", "Only for the second chat"]
 
 
 # --- first-frame authentication ---------------------------------------------
