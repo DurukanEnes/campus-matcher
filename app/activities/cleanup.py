@@ -17,12 +17,23 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.activities.service import ISTANBUL, now_local
-from app.database.models import ActivityPost
+from app.chat.manager import chat_manager
+from app.database.models import ActivityPost, Chat, Match
 
 logger = logging.getLogger(__name__)
 
 RUN_HOUR = 23
 RUN_MINUTE = 59
+
+
+def _chat_ids_of_post(db: Session, post_id: int) -> list[int]:
+    return list(
+        db.scalars(
+            select(Chat.id)
+            .join(Match, Chat.match_id == Match.id)
+            .where(Match.activity_id == post_id)
+        )
+    )
 
 
 def _delete_post(db: Session, post_id: int) -> None:
@@ -41,9 +52,12 @@ def delete_expired_posts(db: Session, through: date) -> int:
     deleted = 0
     for post_id in post_ids:
         try:
+            chat_ids = _chat_ids_of_post(db, post_id)
             _delete_post(db, post_id)
             db.commit()
             deleted += 1
+            # Open chat screens are told that the activity has ended (FR-16).
+            chat_manager.notify_activity_ended_threadsafe(chat_ids)
         except Exception:
             db.rollback()
             logger.exception("End-of-day deletion failed for post %s", post_id)
