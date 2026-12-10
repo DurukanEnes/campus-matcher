@@ -349,7 +349,7 @@ def test_an_offline_partner_gets_a_push_without_the_text_and_reads_the_history(
     user_id, payload = pushes[0]
     assert user_id == ctx.requester.id
     assert payload.type == "MESSAGE"
-    assert payload.data == {"chat_id": str(ctx.chat.id)}
+    assert payload.data == {"chat_id": str(ctx.chat.id), "request_id": str(ctx.match.join_request_id)}
     assert "Secret meeting point" not in payload.title + payload.body
 
     history = ws_client.get(
@@ -427,7 +427,7 @@ def _open_post(db, make_user, make_venue):
     return owner, post
 
 
-def test_a_chat_opens_only_after_the_owner_accepts_a_request(
+def test_a_chat_exists_before_and_after_the_owner_accepts_a_request(
     ws_client, db, make_user, make_venue, auth_headers, token_for, pushes
 ):
     owner, post = _open_post(db, make_user, make_venue)
@@ -441,7 +441,7 @@ def test_a_chat_opens_only_after_the_owner_accepts_a_request(
         )
         assert response.status_code == 201
 
-    assert db.query(Chat).count() == 0  # pending requests have no chat
+    assert db.query(Chat).count() == 2
     chosen_request = db.query(JoinRequest).filter_by(requester_id=chosen.id).one()
 
     accepted = ws_client.post(
@@ -467,7 +467,7 @@ def test_a_chat_opens_only_after_the_owner_accepts_a_request(
         assert chosen_ws.receive_json()["message"]["content"] == "Second floor?"
 
 
-def test_a_pending_request_has_no_chat(ws_client, db, make_user, make_venue, auth_headers):
+def test_a_pending_request_has_a_writable_chat(ws_client, db, make_user, make_venue, auth_headers, token_for):
     owner, post = _open_post(db, make_user, make_venue)
     requester = make_user(email="asker@itu.edu.tr")
     ws_client.post(
@@ -476,7 +476,17 @@ def test_a_pending_request_has_no_chat(ws_client, db, make_user, make_venue, aut
         headers=auth_headers(requester),
     )
 
-    assert ws_client.get("/chats/1", headers=auth_headers(owner)).status_code == 404
+    response = ws_client.get("/chats/1", headers=auth_headers(owner))
+    assert response.status_code == 200
+    assert response.json()["can_write"] is True
+    with (
+        ws_client.websocket_connect("/ws/chats/1") as owner_ws,
+        ws_client.websocket_connect("/ws/chats/1") as requester_ws,
+    ):
+        authenticate(owner_ws, token_for(owner))
+        authenticate(requester_ws, token_for(requester))
+        send_message(owner_ws, "pending-1", "Hello there")
+        assert requester_ws.receive_json()["message"]["content"] == "Hello there"
 
 
 def test_a_member_who_loses_access_while_connected_cannot_send_or_receive(

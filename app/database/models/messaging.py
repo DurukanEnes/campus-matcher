@@ -24,8 +24,8 @@ class Chat(Base):
         autoincrement=True,
     )
 
-    match_id: Mapped[int] = mapped_column(
-        ForeignKey("matches.id", ondelete="CASCADE"),
+    join_request_id: Mapped[int] = mapped_column(
+        ForeignKey("join_requests.id", ondelete="CASCADE"),
         unique=True,
         nullable=False,
     )

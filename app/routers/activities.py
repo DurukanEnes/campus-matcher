@@ -12,7 +12,7 @@ from sqlalchemy import and_, exists, or_, select
 
 from app.auth.dependencies import CurrentUser
 from app.database.dependencies import DbSession
-from app.database.models import ActivityPost, Block, Category, Venue
+from app.database.models import ActivityPost, Block, Category, UserProfile, Venue
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 FEED_PAGE_SIZE = 20
@@ -23,6 +23,7 @@ router = APIRouter(prefix="/activities", tags=["activities"])
 class FeedItem(BaseModel):
     id: int
     owner_id: int
+    owner_name: str | None
     category: str
     venue: str
     planned_date: str
@@ -144,9 +145,11 @@ def get_activity_feed(
             ActivityPost,
             Category.name.label("category_name"),
             Venue.name.label("venue_name"),
+            UserProfile.full_name.label("owner_name"),
         )
         .join(Category, Category.id == ActivityPost.category_id)
         .join(Venue, Venue.id == ActivityPost.venue_id)
+        .outerjoin(UserProfile, UserProfile.user_id == ActivityPost.owner_id)
         .where(
             ActivityPost.status == "OPEN",
             ActivityPost.owner_id != user.id,
@@ -192,6 +195,7 @@ def get_activity_feed(
             FeedItem(
                 id=activity.id,
                 owner_id=activity.owner_id,
+                owner_name=owner_name,
                 category=category_name,
                 venue=venue_name,
                 planned_date=activity.planned_date.isoformat(),
@@ -199,7 +203,7 @@ def get_activity_feed(
                 end_time=activity.end_time.isoformat(),
                 note=activity.note,
             )
-            for activity, category_name, venue_name in page_rows
+            for activity, category_name, venue_name, owner_name in page_rows
         ],
         next_cursor=next_cursor,
         has_more=has_more,

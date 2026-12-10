@@ -6,11 +6,11 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     Time,
-    UniqueConstraint,
     func,
     text,
 )
@@ -102,10 +102,12 @@ class JoinRequest(Base):
             "status IN ('PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED')",
             name="ck_join_requests_status",
         ),
-        UniqueConstraint(
-            "activity_id",
-            "requester_id",
-            name="uq_join_requests_activity_requester",
+        Index(
+            "uq_join_requests_pending_activity_requester",
+            "activity_id", "requester_id",
+            unique=True,
+            postgresql_where=text("status = 'PENDING'"),
+            sqlite_where=text("status = 'PENDING'"),
         ),
     )
 

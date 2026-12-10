@@ -95,7 +95,7 @@ def make_match(db, post, requester):
     match = Match(activity_id=post.id, join_request_id=request.id, created_at=datetime.now(UTC))
     db.add(match)
     db.flush()
-    chat = Chat(match_id=match.id, created_at=datetime.now(UTC))
+    chat = Chat(join_request_id=request.id, created_at=datetime.now(UTC))
     db.add(chat)
     db.flush()
     db.add(Message(chat_id=chat.id, sender_id=requester.id, content="Hi!", created_at=datetime.now(UTC)))

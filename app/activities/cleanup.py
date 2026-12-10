@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.activities.service import ISTANBUL, now_local
 from app.chat.manager import chat_manager
-from app.database.models import ActivityPost, Chat, Match
+from app.database.models import ActivityPost, Chat, JoinRequest
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +30,8 @@ def _chat_ids_of_post(db: Session, post_id: int) -> list[int]:
     return list(
         db.scalars(
             select(Chat.id)
-            .join(Match, Chat.match_id == Match.id)
-            .where(Match.activity_id == post_id)
+            .join(JoinRequest, Chat.join_request_id == JoinRequest.id)
+            .where(JoinRequest.activity_id == post_id)
         )
     )
 

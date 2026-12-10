@@ -1,18 +1,16 @@
 """Authorization of the chat service (WBS-6.1, NFR-04, FR-16, FR-20, FR-23, FR-27).
 
-The chat service asks one question, `resolve_chat_access`, on connect, before every
-message, and for the message history. A chat exists only for a successful match
-(`Chat.match_id` is required and the chat is created when the owner accepts a
-join request), and this module decides what each member may still do in it.
+The chat service checks access on connect, before every message, and for the
+message history. Each chat belongs to a join request.
 
 Rules, in this order:
- 1. no chat (or no match behind it): None.
+ 1. no chat (or no request behind it): None.
  2. not the post owner or the requester: no access (NOT_A_PARTICIPANT).
  3. the member's account is not active: no access (ACCOUNT_NOT_ACTIVE). A suspension
     that has run out counts as ended, as at login (auth.service).
  4. a block between the two members: no access (BLOCKED).
- 5. the request is not ACCEPTED or the post is not MATCHED (a cancelled match):
-    read-only (MATCH_NOT_ACTIVE).
+ 5. pending requests on open posts and accepted requests on matched posts are
+    writable; rejected and cancelled requests are read-only.
  6. the other member's account is not active: read-only (PARTNER_NOT_ACTIVE).
  7. otherwise: read and write.
 """
@@ -23,7 +21,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database.models import ActivityPost, Chat, JoinRequest, Match, User
+from app.database.models import ActivityPost, Chat, JoinRequest, User
 from app.moderation.service import is_blocked_between
 
 
@@ -39,9 +37,8 @@ def get_chat_participants(db: Session, chat_id: int) -> tuple[int, int] | None:
     row = db.execute(
         select(ActivityPost.owner_id, JoinRequest.requester_id)
         .select_from(Chat)
-        .join(Match, Chat.match_id == Match.id)
-        .join(ActivityPost, Match.activity_id == ActivityPost.id)
-        .join(JoinRequest, Match.join_request_id == JoinRequest.id)
+        .join(JoinRequest, Chat.join_request_id == JoinRequest.id)
+        .join(ActivityPost, JoinRequest.activity_id == ActivityPost.id)
         .where(Chat.id == chat_id)
     ).first()
     return None if row is None else (row[0], row[1])
@@ -64,9 +61,8 @@ def resolve_chat_access(db: Session, chat_id: int, user_id: int) -> ChatAccess |
     row = db.execute(
         select(ActivityPost, JoinRequest)
         .select_from(Chat)
-        .join(Match, Chat.match_id == Match.id)
-        .join(ActivityPost, Match.activity_id == ActivityPost.id)
-        .join(JoinRequest, Match.join_request_id == JoinRequest.id)
+        .join(JoinRequest, Chat.join_request_id == JoinRequest.id)
+        .join(ActivityPost, JoinRequest.activity_id == ActivityPost.id)
         .where(Chat.id == chat_id)
     ).first()
     if row is None:
@@ -82,7 +78,8 @@ def resolve_chat_access(db: Session, chat_id: int, user_id: int) -> ChatAccess |
     partner_id = requester_id if user_id == owner_id else owner_id
     if is_blocked_between(db, user_id, partner_id):
         return ChatAccess(can_read=False, can_write=False, reason_code="BLOCKED")
-    if request.status != "ACCEPTED" or post.status != "MATCHED":
+    if not ((request.status == "PENDING" and post.status == "OPEN") or
+            (request.status == "ACCEPTED" and post.status == "MATCHED")):
         return ChatAccess(can_read=True, can_write=False, reason_code="MATCH_NOT_ACTIVE")
     if not _is_active(db.get(User, partner_id), now):
         return ChatAccess(can_read=True, can_write=False, reason_code="PARTNER_NOT_ACTIVE")

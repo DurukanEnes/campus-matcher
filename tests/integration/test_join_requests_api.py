@@ -151,6 +151,11 @@ def create_request(db, activity: ActivityPost, requester: User, message="Can I j
         status="PENDING",
     )
     db.add(request)
+    db.flush()
+    chat = Chat(join_request_id=request.id)
+    db.add(chat)
+    db.flush()
+    db.add(Message(chat_id=chat.id, sender_id=requester.id, content=message))
     db.commit()
     return request
 
@@ -362,6 +367,8 @@ def test_owner_can_get_incoming_requests_with_requester_profile(
             "status": "PENDING",
             "created_at": response.json()[0]["created_at"],
             "responded_at": None,
+            "chat_id": db.query(Chat).filter_by(join_request_id=request.id).one().id,
+            "match_id": None,
             "requester_profile": {
                 "full_name": "Mert Demir",
                 "faculty": "Electrical and Electronics",
@@ -419,10 +426,11 @@ def test_accept_request_creates_match_chat_and_initial_message(
     assert accepted_request.responded_at is not None
     assert rejected_request.responded_at is not None
     match = db.query(Match).one()
-    chat = db.query(Chat).one()
-    message = db.query(Message).one()
+    chat = db.query(Chat).filter_by(join_request_id=accepted_request.id).one()
+    message = db.query(Message).filter_by(chat_id=chat.id).one()
     assert (match.activity_id, match.join_request_id) == (activity.id, accepted_request.id)
-    assert chat.match_id == match.id == body["match_id"]
+    assert chat.join_request_id == accepted_request.id
+    assert match.id == body["match_id"]
     assert message.chat_id == chat.id == body["chat_id"]
     assert (message.sender_id, message.content) == (accepted_requester.id, "Study together?")
     assert {(user_id, payload.data["status"]) for user_id, payload in notification_calls} == {
@@ -455,7 +463,7 @@ def test_accept_notification_failure_does_not_undo_match(
     chat = db.query(Chat).one()
     message = db.query(Message).one()
     assert (match.activity_id, match.join_request_id) == (activity.id, request.id)
-    assert chat.match_id == match.id
+    assert chat.join_request_id == request.id
     assert (message.chat_id, message.sender_id, message.content) == (
         chat.id,
         requester.id,
@@ -504,7 +512,8 @@ def test_blocked_or_inactive_requester_cannot_be_accepted(
 
     assert response.status_code == 409
     assert error_code(response) == "REQUESTER_NOT_ACTIVE"
-    assert db.query(Match).count() == db.query(Chat).count() == 0
+    assert db.query(Match).count() == 0
+    assert db.query(Chat).count() == 1
 
 
 def test_blocked_requester_cannot_be_accepted(client, db, make_user, auth_headers):
@@ -519,7 +528,8 @@ def test_blocked_requester_cannot_be_accepted(client, db, make_user, auth_header
 
     assert response.status_code == 403
     assert error_code(response) == "JOIN_REQUEST_NOT_ALLOWED"
-    assert db.query(Match).count() == db.query(Chat).count() == 0
+    assert db.query(Match).count() == 0
+    assert db.query(Chat).count() == 1
 
 
 def test_conflicting_acceptance_does_not_create_duplicate_match(
@@ -538,7 +548,8 @@ def test_conflicting_acceptance_does_not_create_duplicate_match(
 
     assert second.status_code == 409
     assert error_code(second) == "REQUEST_NOT_PENDING"
-    assert db.query(Match).count() == db.query(Chat).count() == 1
+    assert db.query(Match).count() == 1
+    assert db.query(Chat).count() == 2
 
 
 def test_reject_request_keeps_activity_open_without_match_or_chat(
@@ -558,7 +569,8 @@ def test_reject_request_keeps_activity_open_without_match_or_chat(
     assert activity.status == "OPEN"
     assert request.status == "REJECTED"
     assert request.responded_at is not None
-    assert db.query(Match).count() == db.query(Chat).count() == 0
+    assert db.query(Match).count() == 0
+    assert db.query(Chat).count() == 1
     assert notification_calls[0][0] == requester.id
     assert notification_calls[0][1].data["status"] == "REJECTED"
 
@@ -583,7 +595,8 @@ def test_reject_notification_failure_does_not_undo_rejection(
     db.refresh(request)
     assert activity.status == "OPEN"
     assert request.status == "REJECTED"
-    assert db.query(Match).count() == db.query(Chat).count() == 0
+    assert db.query(Match).count() == 0
+    assert db.query(Chat).count() == 1
 
 
 def test_non_owner_cannot_reject_request(client, db, make_user, auth_headers):

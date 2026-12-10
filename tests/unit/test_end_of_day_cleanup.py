@@ -43,7 +43,7 @@ def make_matched_chat(db, post, requester):
     match = Match(activity_id=post.id, join_request_id=request.id)
     db.add(match)
     db.flush()
-    chat = Chat(match_id=match.id)
+    chat = Chat(join_request_id=request.id)
     db.add(chat)
     db.flush()
     db.add(Message(chat_id=chat.id, sender_id=requester.id, content="hello"))

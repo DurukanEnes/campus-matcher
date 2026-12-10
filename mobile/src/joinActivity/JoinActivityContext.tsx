@@ -91,6 +91,11 @@ export function JoinActivityProvider({
   /** Feed items with their hosts' names; a profile that can't be read shows "İTÜ member". */
   const withHosts = useCallback(
     async (items: FeedItemBody[]) => {
+      for (const item of items) {
+        if (item.owner_name !== undefined) {
+          members.current.set(item.owner_id, { name: item.owner_name?.trim() || UNKNOWN_MEMBER.name, department: "" });
+        }
+      }
       const missing = [...new Set(items.map((item) => item.owner_id))].filter((id) => !members.current.has(id));
       await Promise.all(
         missing.map(async (id) => {

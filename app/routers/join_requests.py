@@ -3,12 +3,13 @@
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.activities import matches
 from app.auth.dependencies import CurrentUser, auth_exception
 from app.auth.schemas import ErrorResponse
 from app.database.dependencies import DbSession
@@ -59,6 +60,8 @@ class JoinRequestResponse(BaseModel):
     status: str
     created_at: datetime
     responded_at: datetime | None
+    chat_id: int | None = None
+    match_id: int | None = None
 
 
 class RequesterProfileResponse(BaseModel):
@@ -87,6 +90,10 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _response(request: JoinRequest, chat_id: int | None, match_id: int | None = None) -> JoinRequestResponse:
+    return JoinRequestResponse.model_validate(request).model_copy(update={"chat_id": chat_id, "match_id": match_id})
+
+
 def _error(status_code: int, code: str, message: str) -> HTTPException:
     """Use the same structured error body as the authentication endpoints."""
     return auth_exception(status_code, code, message)
@@ -112,6 +119,7 @@ def _notify_safely(db: Session, user_id: int, payload: NotificationPayload) -> N
     try:
         send_to_user(db, user_id, payload)
     except Exception:
+        db.rollback()
         logger.exception("Notification delivery failed for user %s", user_id)
 
 
@@ -191,7 +199,7 @@ def create_join_request(
     body: JoinRequestCreate,
     current_user: CurrentUser,
     db: DbSession,
-) -> JoinRequest:
+) -> JoinRequestResponse:
     # Every operation that changes an activity starts by locking it. This also
     # serializes duplicate-request checks with an accept/reject decision.
     activity = db.scalar(
@@ -220,6 +228,7 @@ def create_join_request(
         select(JoinRequest.id).where(
             JoinRequest.activity_id == activity_id,
             JoinRequest.requester_id == current_user.id,
+            JoinRequest.status == "PENDING",
         )
     )
     if existing_request is not None:
@@ -237,6 +246,11 @@ def create_join_request(
     )
     db.add(request)
     try:
+        db.flush()
+        chat = Chat(join_request_id=request.id)
+        db.add(chat)
+        db.flush()
+        db.add(Message(chat_id=chat.id, sender_id=current_user.id, content=request.request_message))
         db.commit()
         db.refresh(request)
     except IntegrityError as exc:
@@ -254,10 +268,56 @@ def create_join_request(
             type="JOIN_REQUEST",
             title="New join request",
             body="Someone sent you a request to join your activity.",
-            data={"activity_id": str(activity_id), "request_id": str(request.id)},
+            data={"activity_id": str(activity_id), "request_id": str(request.id), "chat_id": str(chat.id)},
         ),
     )
-    return request
+    return _response(request, chat.id)
+
+
+@router.get("/requests/sent", response_model=list[JoinRequestResponse], responses=_errors)
+def get_sent_requests(current_user: CurrentUser, db: DbSession) -> list[JoinRequestResponse]:
+    rows = db.execute(
+        select(JoinRequest, Chat.id, Match.id)
+        .outerjoin(Chat, Chat.join_request_id == JoinRequest.id)
+        .outerjoin(Match, Match.join_request_id == JoinRequest.id)
+        .where(JoinRequest.requester_id == current_user.id)
+        .order_by(JoinRequest.created_at.desc(), JoinRequest.id.desc())
+    ).all()
+    return [_response(request, chat_id, match_id) for request, chat_id, match_id in rows]
+
+
+@router.delete("/requests/{request_id}", status_code=204, responses=_errors)
+def withdraw_request(request_id: int, current_user: CurrentUser, db: DbSession) -> Response:
+    activity_id = db.scalar(select(JoinRequest.activity_id).where(JoinRequest.id == request_id))
+    if activity_id is None:
+        raise _error(404, "REQUEST_NOT_FOUND", "Request not found.")
+    db.scalar(select(ActivityPost).where(ActivityPost.id == activity_id).with_for_update())
+    request = db.scalar(select(JoinRequest).where(JoinRequest.id == request_id).with_for_update())
+    if request is None or request.requester_id != current_user.id:
+        raise _error(404, "REQUEST_NOT_FOUND", "Request not found.")
+    if request.status != "PENDING":
+        raise _error(409, "REQUEST_NOT_PENDING", "Only pending requests can be withdrawn.")
+    db.delete(request)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/matches/{match_id}/cancel", status_code=204, responses=_errors)
+def cancel_match(match_id: int, current_user: CurrentUser, db: DbSession) -> Response:
+    activity_id = db.scalar(select(Match.activity_id).where(Match.id == match_id))
+    if activity_id is None:
+        raise _error(404, "MATCH_NOT_FOUND", "Match not found.")
+    post = db.scalar(select(ActivityPost).where(ActivityPost.id == activity_id).with_for_update())
+    match = db.scalar(select(Match).where(Match.id == match_id).with_for_update())
+    if post is None or match is None:
+        raise _error(404, "MATCH_NOT_FOUND", "Match not found.")
+    try:
+        recipient, data = matches.cancel_locked(db, post, match, current_user.id)
+    except matches.MatchError as exc:
+        raise _error(exc.status_code, exc.code, exc.message) from exc
+    db.commit()
+    matches.notify_cancelled(db, recipient, data)
+    return Response(status_code=204)
 
 
 @router.get(
@@ -281,8 +341,10 @@ def get_incoming_requests(
         )
 
     rows = db.execute(
-        select(JoinRequest, UserProfile)
+        select(JoinRequest, UserProfile, Chat.id, Match.id)
         .outerjoin(UserProfile, UserProfile.user_id == JoinRequest.requester_id)
+        .outerjoin(Chat, Chat.join_request_id == JoinRequest.id)
+        .outerjoin(Match, Match.join_request_id == JoinRequest.id)
         .where(JoinRequest.activity_id == activity_id)
         .order_by(JoinRequest.created_at.desc())
     ).all()
@@ -296,13 +358,15 @@ def get_incoming_requests(
             status=request.status,
             created_at=request.created_at,
             responded_at=request.responded_at,
+            chat_id=chat_id,
+            match_id=match_id,
             requester_profile=RequesterProfileResponse(
                 full_name=profile.full_name if profile else None,
                 faculty=profile.faculty if profile else None,
                 department=profile.department if profile else None,
             ),
         )
-        for request, profile in rows
+        for request, profile, chat_id, match_id in rows
     ]
 
 
@@ -349,16 +413,7 @@ def accept_join_request(
 
     try:
         db.flush()
-        chat = Chat(match_id=match.id)
-        db.add(chat)
-        db.flush()
-        db.add(
-            Message(
-                chat_id=chat.id,
-                sender_id=request.requester_id,
-                content=request.request_message,
-            )
-        )
+        chat = db.scalar(select(Chat).where(Chat.join_request_id == request.id))
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -369,6 +424,7 @@ def accept_join_request(
         ) from exc
 
     for requester_id, pending_request_id, outcome in notifications:
+        notified_chat_id = db.scalar(select(Chat.id).where(Chat.join_request_id == pending_request_id))
         _notify_safely(
             db,
             requester_id,
@@ -384,6 +440,7 @@ def accept_join_request(
                     "request_id": str(pending_request_id),
                     "activity_id": str(activity.id),
                     "status": outcome,
+                    **({"chat_id": str(notified_chat_id)} if notified_chat_id is not None else {}),
                 },
             ),
         )
@@ -411,6 +468,7 @@ def reject_join_request(
     request.responded_at = _now()
     db.commit()
 
+    chat_id = db.scalar(select(Chat.id).where(Chat.join_request_id == request.id))
     _notify_safely(
         db,
         request.requester_id,
@@ -422,6 +480,7 @@ def reject_join_request(
                 "request_id": str(request.id),
                 "activity_id": str(activity.id),
                 "status": "REJECTED",
+                **({"chat_id": str(chat_id)} if chat_id is not None else {}),
             },
         ),
     )

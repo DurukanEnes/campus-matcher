@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.activities.schemas import ActivityCreate, ActivityOut, ActivityUpdate, VenueOut
-from app.database.models import ActivityPost, Category, User, Venue
+from app.database.models import ActivityPost, Category, Match, User, Venue
 
 OPEN = "OPEN"
 
@@ -200,10 +200,21 @@ def update_post(db: Session, owner: User, post_id: int, data: ActivityUpdate) ->
 
 
 def delete_post(db: Session, owner: User, post_id: int) -> None:
-    """FR-08. The database cascade removes the post's join requests, matches,
-    chats, and messages with it."""
-    post = _own_post(db, owner, post_id)
-    if post.status != OPEN:
-        raise ActivityError(*POST_NOT_OPEN)
+    """Delete the post and its data, notifying a matched member first."""
+    from app.activities import matches
+
+    post = db.scalar(select(ActivityPost).where(ActivityPost.id == post_id).with_for_update())
+    if post is None or post.owner_id != owner.id:
+        raise ActivityError(*NOT_FOUND)
+    notice = None
+    match = db.scalar(select(Match).where(Match.activity_id == post.id).with_for_update())
+    if match is not None:
+        try:
+            notice = matches.cancel_locked(db, post, match, owner.id, enforce_start=False)
+        except matches.MatchError as exc:
+            raise ActivityError(exc.status_code, exc.code, exc.message) from exc
+        db.flush()
     db.delete(post)
     db.commit()
+    if notice is not None:
+        matches.notify_cancelled(db, *notice)
