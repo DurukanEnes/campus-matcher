@@ -75,3 +75,19 @@ def test_overlap_detection():
     # Touching windows (12:00 end, 12:00 start) do not overlap.
     assert not service.windows_overlap(time(10, 0), time(12, 0), time(12, 0), time(13, 0))
     assert not service.windows_overlap(time(10, 0), time(11, 0), time(15, 0), time(16, 0))
+
+
+def test_window_ending_at_2359_is_accepted():
+    validate_window(TODAY, time(22, 0), time(23, 59), NOW)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "code"),
+    [
+        (time(22, 0), time(1, 0), "CROSSES_MIDNIGHT"),
+        (time(23, 0), time(0, 0), "CROSSES_MIDNIGHT"),
+        (time(23, 59), time(23, 59), "INVALID_WINDOW"),
+    ],
+)
+def test_windows_that_cannot_end_by_2359_are_rejected(start, end, code):
+    assert code_of(TODAY, start, end) == code
