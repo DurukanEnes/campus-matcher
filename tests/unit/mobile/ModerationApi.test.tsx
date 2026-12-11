@@ -155,6 +155,7 @@ function fakeBackend() {
     }),
     getMyActivities: jest.fn(async () => []),
     getIncomingRequests: jest.fn(async () => []),
+    getSentRequests: jest.fn(async () => []),
     sendJoinRequest: jest.fn(async () => {
       throw joinActivityError("UNKNOWN");
     }),

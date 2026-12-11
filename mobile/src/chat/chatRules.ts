@@ -8,14 +8,14 @@ export type ChatMessage = { id: string; text: string; mine: boolean; time: strin
 
 /**
  * open: the request is pending or matched, so both members can write.
- * read-only: the request was declined.
+ * read-only: the request was declined, or its match was cancelled.
  * ended: the activity (and with it the request and chat) was deleted at 23:59.
  */
 export type ChatState = "open" | "read-only" | "ended";
 
 export function chatState(request: JoinRequest | undefined, activity: Activity | undefined): ChatState {
   if (!request || !activity) return "ended";
-  return request.status === "declined" ? "read-only" : "open";
+  return request.status === "declined" || request.status === "cancelled" ? "read-only" : "open";
 }
 
 export function validateMessage(text: string): string | undefined {

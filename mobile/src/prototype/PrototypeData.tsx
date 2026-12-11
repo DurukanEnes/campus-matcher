@@ -3,7 +3,7 @@ import type { PropsWithChildren } from "react";
 
 export type ActivityCategory = "Library" | "Gym" | "Cafeteria";
 export type ActivityStatus = "open" | "matched";
-export type RequestStatus = "pending" | "accepted" | "declined";
+export type RequestStatus = "pending" | "accepted" | "declined" | "cancelled";
 export type SendRequestResult = "sent" | "own-post" | "closed" | "duplicate" | "blocked" | "not-found";
 export type Role = "member" | "admin";
 export type MemberStatus = "active" | "suspended";

@@ -82,12 +82,21 @@ function fakeBackend() {
           return { ...request, requester_profile: { full_name: person.name, faculty: null, department: person.department } };
         }),
     ),
+    getSentRequests: jest.fn(async () =>
+      requests
+        .filter((request) => request.requester_id === viewerId)
+        .map((request) => {
+          const { status: _status, note: _note, ...post } = posts.find((item) => item.id === request.activity_id)!;
+          const owner = people.find((person) => person.id === post.owner_id)!;
+          return { ...request, activity: { ...post, owner_name: owner.name } };
+        }),
+    ),
     sendJoinRequest: jest.fn(async (activityId, message) => {
       const post = posts.find((item) => item.id === activityId);
       if (!post) throw joinActivityError("not-found");
       if (post.owner_id === viewerId) throw joinActivityError("own-post");
       if (post.status !== "OPEN") throw joinActivityError("closed");
-      if (requests.some((item) => item.activity_id === activityId && item.requester_id === viewerId)) {
+      if (requests.some((item) => item.activity_id === activityId && item.requester_id === viewerId && item.status === "PENDING")) {
         throw joinActivityError("duplicate");
       }
       const request: JoinRequestBody = {
@@ -294,6 +303,82 @@ describe("join requests (FR-13)", () => {
     await renderAs(ECE, backend.serviceFor(ECE.id), <ActivityDetailScreen />);
 
     expect(await screen.findByText("Plan not found")).toBeTruthy();
+  });
+});
+
+describe("sent requests and changed statuses", () => {
+  async function withRequest(status: JoinRequestBody["status"]) {
+    const backend = fakeBackend();
+    await backend.serviceFor(ECE.id).sendJoinRequest(11, "Hi Ada!");
+    backend.requests[0].status = status;
+    return backend;
+  }
+
+  test("the Sent tab lists earlier requests with their status when the app reopens", async () => {
+    const backend = await withRequest("ACCEPTED");
+    mockParams = { tab: "Sent" };
+    await renderAs(ECE, backend.serviceFor(ECE.id), <RequestsScreen />);
+
+    expect(await screen.findByText("“Hi Ada!”")).toBeTruthy();
+    expect(screen.getByText("ACCEPTED")).toBeTruthy();
+    // The matched post is no longer in the feed; its details come with the request.
+    expect(screen.getByText("Gym · Ayazağa Campus Gym")).toBeTruthy();
+    expect(screen.getByText("Today · 18:30–19:30")).toBeTruthy();
+    expect(screen.getByText("To Ada Demir")).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "View Ada Demir's profile" }));
+    expect(mockNavigate).toHaveBeenCalledWith("MemberProfile", { memberId: "2" });
+  });
+
+  test("no plan details are made up when the API doesn't send them", async () => {
+    const backend = await withRequest("PENDING");
+    const service = backend.serviceFor(ECE.id);
+    service.getSentRequests.mockResolvedValueOnce([{ ...backend.requests[0] }]);
+    mockParams = { tab: "Sent" };
+    await renderAs(ECE, service, <RequestsScreen />);
+
+    expect(await screen.findByText("Plan details aren’t available")).toBeTruthy();
+  });
+
+  test("a failed Sent list can be loaded again", async () => {
+    const backend = await withRequest("PENDING");
+    const service = backend.serviceFor(ECE.id);
+    service.getSentRequests.mockRejectedValueOnce(joinActivityError("NETWORK"));
+    mockParams = { tab: "Sent" };
+    await renderAs(ECE, service, <RequestsScreen />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("“Hi Ada!”")).toBeTruthy();
+  });
+
+  test("a cancelled match doesn't crash the owner's inbox", async () => {
+    const backend = await withRequest("CANCELLED");
+    await renderAs(ADA, backend.serviceFor(ADA.id), <RequestsScreen />);
+
+    expect(await screen.findByText("CANCELLED")).toBeTruthy();
+    expect(screen.getByText("This match was cancelled.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Accept/ })).toBeNull();
+  });
+
+  test.each(["REJECTED", "CANCELLED"] as const)("a member can ask again after %s", async (status) => {
+    const backend = await withRequest(status);
+    mockParams = { activityId: "11" };
+    await renderAs(ECE, backend.serviceFor(ECE.id), <><ActivityFeedScreen /><ActivityDetailScreen /></>);
+    await screen.findByText(plans(2));
+
+    await fireEvent.press(await screen.findByRole("button", { name: /Send join request/ }));
+
+    expect(await screen.findByText("Request sent")).toBeTruthy();
+    expect(backend.requests.map((request) => request.status)).toEqual(["PENDING", status]);
+  });
+
+  test("a pending request sent before the app reopened still blocks a second one", async () => {
+    const backend = await withRequest("PENDING");
+    mockParams = { activityId: "11" };
+    await renderAs(ECE, backend.serviceFor(ECE.id), <><ActivityFeedScreen /><ActivityDetailScreen /></>);
+
+    expect(await screen.findByText("Request sent")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Send join request/ })).toBeNull();
   });
 });
 

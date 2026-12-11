@@ -21,11 +21,13 @@ export default function RequestsScreen() {
   // WBS-5.3b: with the API, incoming requests come from the member's own posts.
   const api = useJoinActivityApi();
   const loadIncoming = api?.loadIncoming;
+  const loadSent = api?.loadSent;
+  const load = tab === "Incoming" ? loadIncoming : loadSent;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   useEffect(() => {
-    if (tab === "Incoming") loadIncoming?.();
-  }, [loadIncoming, tab]);
+    load?.();
+  }, [load]);
 
   const findActivity = (activityId: string) =>
     api ? api.activities[activityId] : activities.find((item) => item.id === activityId);
@@ -40,13 +42,13 @@ export default function RequestsScreen() {
     setActionError(await api.respond(requestId, accept));
     setBusyId(null);
   };
-  const inbox = api?.incoming;
-  const inboxLoading = tab === "Incoming" && inbox !== undefined && inbox.requests.length === 0 && inbox.status !== "ready" && inbox.status !== "error";
-  const inboxFailed = tab === "Incoming" && inbox !== undefined && inbox.requests.length === 0 && inbox.status === "error";
+  const inbox = tab === "Incoming" ? api?.incoming : api?.sent;
+  const inboxLoading = inbox !== undefined && inbox.requests.length === 0 && inbox.status !== "ready" && inbox.status !== "error";
+  const inboxFailed = inbox !== undefined && inbox.requests.length === 0 && inbox.status === "error";
 
   const visibleRequests = useMemo(
     () => {
-      if (api) return tab === "Incoming" ? api.incoming.requests : api.sent;
+      if (api) return tab === "Incoming" ? api.incoming.requests : api.sent.requests;
       // FR-20: requests from blocked or suspended members are not shown to the post owner.
       const hidden = getHiddenMemberIds(members, blockedIds);
       return requests.filter((request) =>
@@ -76,7 +78,7 @@ export default function RequestsScreen() {
         <View style={styles.empty}>
           <Text style={styles.emptyTitle}>We couldn’t load your requests</Text>
           <Text style={styles.emptyCopy}>{inbox?.error}</Text>
-          <Button label="Try again" variant="secondary" onPress={() => loadIncoming?.()} />
+          <Button label="Try again" variant="secondary" onPress={() => load?.()} />
         </View>
       ) : visibleRequests.length ? visibleRequests.map((request) => {
         const activity = findActivity(request.activityId);
@@ -90,6 +92,7 @@ export default function RequestsScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`View ${isIncoming ? request.requester : activity?.host ?? "host"}'s profile`}
+                disabled={!isIncoming && !activity}
                 onPress={() =>
                   navigation.navigate("MemberProfile", {
                     memberId: isIncoming ? request.requesterId : activity?.hostId ?? "",
@@ -99,17 +102,24 @@ export default function RequestsScreen() {
               >
                 <Text style={styles.name}>{request.requester}</Text>
                 <Text style={styles.when}>
-                  {isIncoming ? `${request.requesterDepartment} · İTÜ member` : `To ${activity?.host ?? "the host"}`}
+                  {isIncoming ? [request.requesterDepartment, "İTÜ member"].filter(Boolean).join(" · ") : `To ${activity?.host ?? "the host"}`}
                 </Text>
               </Pressable>
               <Tag
                 label={request.status.toUpperCase()}
-                tone={request.status === "accepted" ? "green" : request.status === "declined" ? "muted" : "peach"}
+                tone={request.status === "accepted" ? "green" : request.status === "declined" || request.status === "cancelled" ? "muted" : "peach"}
               />
             </View>
             <View style={styles.activitySummary}>
-              <Text style={styles.activityLabel}>{activity?.category ?? "Activity"} · {activity?.venue ?? "Campus"}</Text>
-              <Text style={styles.activityTime}>{activity?.date ?? "Today"} · {activity?.time ?? "Time to confirm"}</Text>
+              {activity ? (
+                <>
+                  <Text style={styles.activityLabel}>{activity.category} · {activity.venue}</Text>
+                  <Text style={styles.activityTime}>{activity.date} · {activity.time}</Text>
+                </>
+              ) : (
+                // Nothing is made up when the post is unknown.
+                <Text style={styles.activityLabel}>Plan details aren’t available</Text>
+              )}
             </View>
             <Text style={styles.message}>“{request.message}”</Text>
             {isPending && isIncoming ? (
@@ -124,6 +134,8 @@ export default function RequestsScreen() {
               </View>
             ) : request.status === "pending" ? (
               <Text style={styles.waiting}>Waiting for {activity?.host ?? "the host"} to answer.</Text>
+            ) : request.status === "cancelled" ? (
+              <Text style={styles.waiting}>This match was cancelled.</Text>
             ) : request.status === "accepted" && api ? (
               // The activity chat is connected in WBS-6.2b.
               <Text style={styles.waiting}>You’re matched for this plan.</Text>
@@ -139,9 +151,6 @@ export default function RequestsScreen() {
           <Text style={styles.emptyCopy}>When someone reaches out, you’ll find it here.</Text>
         </View>
       )}
-      {api && tab === "Sent" ? (
-        <Text style={styles.footnote}>Requests you send from this device appear here.</Text>
-      ) : null}
       <SectionTitle title="A note on matching" />
       <Text style={styles.footnote}>A match is for one activity only. There are no friend requests or lasting connections.</Text>
     </Page>
