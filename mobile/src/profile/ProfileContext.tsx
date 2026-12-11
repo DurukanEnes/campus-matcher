@@ -12,6 +12,11 @@ import {
 
 type ProfileStatus = "loading" | "ready" | "error";
 
+type ProfileState = { profile: MyProfile | null; status: ProfileStatus; error: ProfileError | null };
+type LoadedProfile = ProfileState & { service: ProfileService };
+
+const EMPTY: ProfileState = { profile: null, status: "loading", error: null };
+
 type ProfileContextValue = {
   profile: MyProfile | null;
   status: ProfileStatus;
@@ -27,10 +32,13 @@ export function ProfileProvider({ service, children }: PropsWithChildren<{ servi
   const [defaultService] = useState(() => service ?? createMockProfileService());
   const activeService = service ?? defaultService;
   const { updateProfile } = usePrototypeData();
-  const [profile, setProfile] = useState<MyProfile | null>(null);
-  const [status, setStatus] = useState<ProfileStatus>("loading");
-  const [error, setError] = useState<ProfileError | null>(null);
+  const [state, setState] = useState<LoadedProfile>({ service: activeService, ...EMPTY });
+  // The service changes with the signed-in member. Anything loaded for another
+  // member is never shown, not even until the new profile arrives.
+  const { profile, status, error } = state.service === activeService ? state : EMPTY;
   const latestLoad = useRef(0);
+  const latestService = useRef(activeService);
+  latestService.current = activeService;
   const syncPrototype = useRef(updateProfile);
   syncPrototype.current = updateProfile;
 
@@ -38,7 +46,7 @@ export function ProfileProvider({ service, children }: PropsWithChildren<{ servi
   // and department from the prototype state, so keep it in step.
   const apply = useCallback(
     (next: MyProfile) => {
-      setProfile(next);
+      setState({ service: activeService, profile: next, status: "ready", error: null });
       syncPrototype.current({
         name: next.name,
         department: departmentLabel(next),
@@ -46,23 +54,25 @@ export function ProfileProvider({ service, children }: PropsWithChildren<{ servi
         activityPreferences: next.activityPreferences,
       });
     },
-    [],
+    [activeService],
   );
 
   const reload = useCallback(() => {
     const load = ++latestLoad.current;
-    setStatus("loading");
-    setError(null);
+    setState((current) => ({
+      service: activeService,
+      profile: current.service === activeService ? current.profile : null,
+      status: "loading",
+      error: null,
+    }));
     activeService.getMyProfile().then(
       (loaded) => {
         if (load !== latestLoad.current) return;
         apply(loaded);
-        setStatus("ready");
       },
       (reason: unknown) => {
         if (load !== latestLoad.current) return;
-        setError(toProfileError(reason));
-        setStatus("error");
+        setState((current) => ({ ...current, status: "error", error: toProfileError(reason) }));
       },
     );
   }, [activeService, apply]);
@@ -75,9 +85,8 @@ export function ProfileProvider({ service, children }: PropsWithChildren<{ servi
     async (changes: ProfileChanges) => {
       try {
         const saved = await activeService.updateMyProfile(changes);
-        apply(saved);
-        setStatus("ready");
-        setError(null);
+        // The member may have signed out while saving.
+        if (latestService.current === activeService) apply(saved);
         return saved;
       } catch (reason) {
         throw toProfileError(reason);
