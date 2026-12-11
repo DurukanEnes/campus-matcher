@@ -39,6 +39,12 @@ export default function ActivityDetailScreen() {
     };
   }, [activityId, loadActivity, needsLookup]);
 
+  // Requests sent before the app was opened decide whether this post can be requested.
+  const loadSent = api?.loadSent;
+  useEffect(() => {
+    loadSent?.();
+  }, [loadSent]);
+
   if (needsLookup) {
     return (
       <Page showTabs={false}>
@@ -170,7 +176,10 @@ function apiRequestState(api: JoinActivityApi, activity: Activity): SendRequestR
   const outcome = api.outcomes[activity.id];
   if (outcome) return outcome;
   if (activity.status !== "open") return "closed";
-  return api.sent.some((request) => request.activityId === activity.id) ? "duplicate" : "sent";
+  const mine = api.sent.requests.filter((request) => request.activityId === activity.id);
+  if (mine.some((request) => request.status === "accepted")) return "closed";
+  // Only a pending request blocks a new one; after a decline or a cancelled match the member can ask again.
+  return mine.some((request) => request.status === "pending") ? "duplicate" : "sent";
 }
 
 const stateCopy: Record<Exclude<SendRequestResult, "sent">, { title: string; body: string }> = {

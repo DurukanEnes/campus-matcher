@@ -35,14 +35,27 @@ export type OwnActivityBody = {
   status: "OPEN" | "MATCHED" | "CLOSED";
 };
 
+/** The post a request is about (`RequestActivityDetails`), also after the post left the feed. */
+export type RequestActivityBody = {
+  id: number;
+  owner_id: number;
+  owner_name: string | null;
+  category: string;
+  venue: string;
+  planned_date: string;
+  start_time: string;
+  end_time: string;
+};
+
 export type JoinRequestBody = {
   id: number;
   activity_id: number;
   requester_id: number;
   request_message: string;
-  status: "PENDING" | "ACCEPTED" | "REJECTED";
+  status: "PENDING" | "ACCEPTED" | "REJECTED" | "CANCELLED";
   created_at: string;
   responded_at: string | null;
+  activity?: RequestActivityBody;
 };
 
 export type IncomingJoinRequestBody = JoinRequestBody & {
@@ -84,6 +97,8 @@ export type JoinActivityService = {
   getMember(memberId: number): Promise<MemberSummary>;
   getMyActivities(): Promise<OwnActivityBody[]>;
   getIncomingRequests(activityId: number): Promise<IncomingJoinRequestBody[]>;
+  /** The member's own requests with their current status, newest first. */
+  getSentRequests(): Promise<JoinRequestBody[]>;
   sendJoinRequest(activityId: number, message: string): Promise<JoinRequestBody>;
   acceptRequest(requestId: number): Promise<void>;
   rejectRequest(requestId: number): Promise<void>;
@@ -173,6 +188,7 @@ const requestStatus: Record<JoinRequestBody["status"], RequestStatus> = {
   PENDING: "pending",
   ACCEPTED: "accepted",
   REJECTED: "declined",
+  CANCELLED: "cancelled",
 };
 
 export function fromIncomingRequest(body: IncomingJoinRequestBody): JoinRequest {
@@ -201,6 +217,19 @@ export function fromSentRequest(body: JoinRequestBody, me: { name: string; depar
     message: body.request_message,
     status: requestStatus[body.status],
     direction: "outgoing",
+  };
+}
+
+/** The post of a sent request; an accepted request means the post is matched. */
+export function fromRequestActivity(
+  body: RequestActivityBody,
+  status: JoinRequestBody["status"],
+  today?: Date,
+): Activity {
+  const host = { name: body.owner_name?.trim() || UNKNOWN_MEMBER.name, department: "" };
+  return {
+    ...fromFeedItem({ ...body, note: null }, host, today),
+    status: status === "ACCEPTED" ? "matched" : "open",
   };
 }
 
@@ -291,6 +320,9 @@ export function createJoinActivityService(
     },
     getIncomingRequests(activityId) {
       return call(() => client.get<IncomingJoinRequestBody[]>(`/activities/${activityId}/requests`));
+    },
+    getSentRequests() {
+      return call(() => client.get<JoinRequestBody[]>("/requests/sent"));
     },
     sendJoinRequest(activityId, message) {
       return call(() =>

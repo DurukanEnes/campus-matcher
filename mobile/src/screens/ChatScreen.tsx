@@ -17,6 +17,7 @@ const statusTags: Record<RequestStatus, string> = {
   pending: "PENDING",
   accepted: "MATCHED",
   declined: "DECLINED",
+  cancelled: "CANCELLED",
 };
 
 export default function ChatScreen({ now = () => new Date() }: { now?: () => Date }) {
@@ -94,7 +95,9 @@ export default function ChatScreen({ now = () => new Date() }: { now?: () => Dat
       </ScrollView>
       {state === "read-only" ? (
         <View style={styles.readOnly}>
-          <Text style={styles.readOnlyText}>This request was declined. The chat is read-only.</Text>
+          <Text style={styles.readOnlyText}>
+            {request.status === "cancelled" ? "This match was cancelled." : "This request was declined."} The chat is read-only.
+          </Text>
         </View>
       ) : (
         <>

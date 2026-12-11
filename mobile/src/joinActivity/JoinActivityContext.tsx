@@ -5,6 +5,7 @@ import {
   fromFeedItem,
   fromIncomingRequest,
   fromOwnActivity,
+  fromRequestActivity,
   fromSentRequest,
   toJoinActivityError,
   type FeedItemBody,
@@ -34,8 +35,8 @@ export type JoinActivityApi = {
   /** Every post seen so far, by id: feed posts and the member's own posts. */
   activities: Record<string, Activity>;
   incoming: InboxState;
-  /** Requests sent in this session (the API has no list of sent requests yet). */
-  sent: JoinRequest[];
+  /** The member's own requests, from GET /requests/sent. */
+  sent: InboxState;
   /** What the server said about a post when a request was refused (duplicate, closed, ...). */
   outcomes: Record<string, SendRequestResult>;
   loadFeed: (query: FeedQuery) => void;
@@ -44,6 +45,7 @@ export type JoinActivityApi = {
   loadActivity: (activityId: string) => Promise<void>;
   sendRequest: (activityId: string, message: string) => Promise<SendOutcome>;
   loadIncoming: () => void;
+  loadSent: () => void;
   /** Accepts or declines a request; resolves with an error message, or null on success. */
   respond: (requestId: string, accept: boolean) => Promise<string | null>;
   /** After a block (FR-20): the member's posts and requests disappear at once. */
@@ -53,6 +55,12 @@ export type JoinActivityApi = {
 };
 
 const JoinActivityContext = createContext<JoinActivityApi | null>(null);
+
+type Outcomes = Record<string, SendRequestResult>;
+
+function without(outcomes: Outcomes, drop: (id: string, outcome: SendRequestResult) => boolean): Outcomes {
+  return Object.fromEntries(Object.entries(outcomes).filter(([id, outcome]) => !drop(id, outcome)));
+}
 
 type Me = { id: number; name: string; department: string };
 
@@ -67,7 +75,7 @@ export function JoinActivityProvider({
   const [feed, setFeed] = useState<FeedState>({ items: [], status: "idle", error: null, hasMore: false, loadingMore: false });
   const [activities, setActivities] = useState<Record<string, Activity>>({});
   const [incoming, setIncoming] = useState<InboxState>({ requests: [], status: "idle", error: null });
-  const [sent, setSent] = useState<JoinRequest[]>([]);
+  const [sent, setSent] = useState<InboxState>({ requests: [], status: "idle", error: null });
   const [outcomes, setOutcomes] = useState<Record<string, SendRequestResult>>({});
 
   const members = useRef(new Map<number, MemberSummary>());
@@ -75,6 +83,7 @@ export function JoinActivityProvider({
   const nextCursor = useRef<string | null>(null);
   const feedLoad = useRef(0);
   const inboxLoad = useRef(0);
+  const sentLoad = useRef(0);
   const activitiesRef = useRef(activities);
   activitiesRef.current = activities;
   const nowRef = useRef(now);
@@ -120,6 +129,8 @@ export function JoinActivityProvider({
           if (load !== feedLoad.current) return;
           nextCursor.current = page.nextCursor;
           remember(items);
+          // A post that is back in the feed is open again, e.g. after its match was cancelled.
+          setOutcomes((current) => without(current, (id, outcome) => outcome === "closed" && items.some((item) => item.id === id)));
           setFeed({ items, status: "ready", error: null, hasMore: page.hasMore, loadingMore: false });
         })
         .catch((error: unknown) => {
@@ -182,7 +193,14 @@ export function JoinActivityProvider({
     async (activityId: string, message: string): Promise<SendOutcome> => {
       try {
         const body = await service.sendJoinRequest(Number(activityId), message);
-        setSent((current) => [fromSentRequest(body, me), ...current]);
+        // A list that was requested before this one was sent would miss it.
+        sentLoad.current++;
+        const request = fromSentRequest(body, me);
+        setSent((current) => ({
+          requests: [request, ...current.requests.filter((item) => item.id !== request.id)],
+          status: "ready",
+          error: null,
+        }));
         return { result: "sent", error: null };
       } catch (reason) {
         const error = toJoinActivityError(reason);
@@ -211,6 +229,28 @@ export function JoinActivityProvider({
         setIncoming((current) => ({ ...current, status: "error", error: toJoinActivityError(error).message }));
       });
   }, [loadOwnActivities, service]);
+
+  const loadSent = useCallback(() => {
+    const load = ++sentLoad.current;
+    setSent((current) => ({ ...current, status: "loading", error: null }));
+    service
+      .getSentRequests()
+      .then((list) => {
+        if (load !== sentLoad.current) return;
+        const posts = list.flatMap((body) =>
+          body.activity ? [fromRequestActivity(body.activity, body.status, nowRef.current())] : [],
+        );
+        // Posts already known from the feed have more details, so only the missing ones are added.
+        setActivities((current) => ({ ...Object.fromEntries(posts.map((post) => [post.id, post])), ...current }));
+        setSent({ requests: list.map((body) => fromSentRequest(body, me)), status: "ready", error: null });
+        // The list says which posts have a pending request, so remembered "duplicate" answers are out of date.
+        setOutcomes((current) => without(current, (_id, outcome) => outcome === "duplicate"));
+      })
+      .catch((error: unknown) => {
+        if (load !== sentLoad.current) return;
+        setSent((current) => ({ ...current, status: "error", error: toJoinActivityError(error).message }));
+      });
+  }, [me, service]);
 
   const respond = useCallback(
     async (requestId: string, accept: boolean) => {
@@ -243,11 +283,7 @@ export function JoinActivityProvider({
   }, []);
 
   const refreshFeed = useCallback(() => {
-    setOutcomes((current) => {
-      const next: Record<string, SendRequestResult> = {};
-      for (const [id, outcome] of Object.entries(current)) if (outcome !== "blocked") next[id] = outcome;
-      return next;
-    });
+    setOutcomes((current) => without(current, (_id, outcome) => outcome === "blocked"));
     loadFeed(feedQuery.current);
   }, [loadFeed]);
 
@@ -264,11 +300,12 @@ export function JoinActivityProvider({
       loadActivity,
       sendRequest,
       loadIncoming,
+      loadSent,
       respond,
       hideMember,
       refreshFeed,
     }),
-    [activities, feed, hideMember, incoming, loadActivity, loadFeed, loadIncoming, loadMoreFeed, meId, outcomes, refreshFeed, respond, sendRequest, sent],
+    [activities, feed, hideMember, incoming, loadActivity, loadFeed, loadIncoming, loadMoreFeed, loadSent, meId, outcomes, refreshFeed, respond, sendRequest, sent],
   );
   return <JoinActivityContext.Provider value={value}>{children}</JoinActivityContext.Provider>;
 }
