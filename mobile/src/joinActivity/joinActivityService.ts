@@ -12,6 +12,7 @@ import type { Activity, ActivityCategory, JoinRequest, RequestStatus, SendReques
 export type FeedItemBody = {
   id: number;
   owner_id: number;
+  owner_name?: string | null;
   category: string;
   venue: string;
   planned_date: string;

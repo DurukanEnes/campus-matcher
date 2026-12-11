@@ -1,10 +1,11 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, Field
 
 from app.auth.dependencies import CurrentUser
 from app.auth.schemas import ErrorResponse
 from app.auth.service import AuthError
 from app.database.dependencies import DbSession
-from app.profiles import service
+from app.profiles import deletion, service
 from app.profiles.schemas import MemberProfileOut, ProfileOut, ProfileUpdate
 
 router = APIRouter(prefix="/users", tags=["profiles"])
@@ -12,6 +13,19 @@ router = APIRouter(prefix="/users", tags=["profiles"])
 
 def _error(exc: AuthError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": exc.message})
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+@router.delete("/me", status_code=204, responses={code: {"model": ErrorResponse} for code in (401, 409)})
+def delete_my_account(body: DeleteAccountRequest, user: CurrentUser, db: DbSession) -> Response:
+    try:
+        deletion.delete_account(db, user, body.password)
+    except AuthError as exc:
+        raise _error(exc) from exc
+    return Response(status_code=204)
 
 
 @router.get("/me/profile", response_model=ProfileOut, responses={401: {"model": ErrorResponse}})

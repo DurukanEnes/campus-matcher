@@ -95,7 +95,7 @@ def make_match(db, post, requester):
     match = Match(activity_id=post.id, join_request_id=request.id, created_at=datetime.now(UTC))
     db.add(match)
     db.flush()
-    chat = Chat(match_id=match.id, created_at=datetime.now(UTC))
+    chat = Chat(join_request_id=request.id, created_at=datetime.now(UTC))
     db.add(chat)
     db.flush()
     db.add(Message(chat_id=chat.id, sender_id=requester.id, content="Hi!", created_at=datetime.now(UTC)))
@@ -325,6 +325,30 @@ def test_member_report_without_a_chat_has_empty_messages_and_no_post(client, db,
     saved = db.get(Report, created["id"]).evidence
     assert saved["post"] is None
     assert saved["messages"] == []
+
+
+@pytest.mark.parametrize("request_status", ["PENDING", "REJECTED", "CANCELLED"])
+def test_report_evidence_includes_request_chat_without_a_match(
+    client, db, auth_headers, members, make_post, request_status
+):
+    owner, requester, outsider = members["zeynep"], members["mert"], members["ali"]
+    post = make_post(owner)
+    request = make_request(db, post, requester, status=request_status)
+    chat = Chat(join_request_id=request.id)
+    unrelated_request = make_request(db, post, outsider)
+    unrelated_chat = Chat(join_request_id=unrelated_request.id)
+    db.add_all([chat, unrelated_chat])
+    db.flush()
+    db.add_all([
+        Message(chat_id=chat.id, sender_id=requester.id, content="Relevant message"),
+        Message(chat_id=unrelated_chat.id, sender_id=outsider.id, content="Private unrelated message"),
+    ])
+    db.commit()
+
+    response = report(client, auth_headers, owner, reported_user_id=requester.id)
+    assert response.status_code == 201
+    evidence = db.get(Report, response.json()["id"]).evidence
+    assert [message["content"] for message in evidence["messages"]] == ["Relevant message"]
 
 
 def test_evidence_outlives_the_end_of_day_deletion(client, db, auth_headers, members, make_post):

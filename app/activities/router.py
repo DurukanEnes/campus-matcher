@@ -59,7 +59,7 @@ def edit_activity(
 
 @router.delete("/{activity_id}", status_code=204, responses=_errors)
 def delete_activity(activity_id: int, user: CurrentUser, db: DbSession) -> Response:
-    """FR-08: deletes an open post with its pending requests and chats."""
+    """FR-08 and FR-28: delete a post, cancelling any match."""
     try:
         service.delete_post(db, user, activity_id)
     except service.ActivityError as exc:

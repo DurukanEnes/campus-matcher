@@ -10,6 +10,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.activities import matches
 from app.auth import service as auth_service
 from app.auth.service import ACTIVE, SUSPENDED, AuthError
 from app.database.models import (
@@ -122,9 +123,9 @@ def _requests_between(first_id: int, second_id: int):
 
 
 def _delete_match(db: Session, match: Match) -> None:
-    chat_ids = select(Chat.id).where(Chat.match_id == match.id)
+    chat_ids = select(Chat.id).where(Chat.join_request_id == match.join_request_id)
     db.execute(delete(Message).where(Message.chat_id.in_(chat_ids)))
-    db.execute(delete(Chat).where(Chat.match_id == match.id))
+    db.execute(delete(Chat).where(Chat.join_request_id == match.join_request_id))
     db.delete(match)
 
 
@@ -145,6 +146,9 @@ def block(db: Session, blocker: User, blocked_id: int, now: datetime | None = No
     db.add(Block(blocker_id=blocker.id, blocked_id=blocked_id, created_at=now))
     notices = []
     for request, post in db.execute(_requests_between(blocker.id, blocked_id)).all():
+        chat_ids = select(Chat.id).where(Chat.join_request_id == request.id)
+        db.execute(delete(Message).where(Message.chat_id.in_(chat_ids)))
+        db.execute(delete(Chat).where(Chat.join_request_id == request.id))
         if request.status == "PENDING":
             request.status = "REJECTED"
             request.responded_at = now
@@ -203,13 +207,12 @@ def blocked_members(db: Session, blocker: User) -> list[BlockedMemberOut]:
 
 
 def _messages_between(db: Session, first_id: int, second_id: int) -> list[EvidenceMessageOut]:
-    """Chat messages of the matches between two members, oldest first."""
+    """Messages from all request chats between two members, oldest first."""
     rows = db.scalars(
         select(Message)
         .join(Chat, Chat.id == Message.chat_id)
-        .join(Match, Match.id == Chat.match_id)
-        .join(JoinRequest, JoinRequest.id == Match.join_request_id)
-        .join(ActivityPost, ActivityPost.id == Match.activity_id)
+        .join(JoinRequest, JoinRequest.id == Chat.join_request_id)
+        .join(ActivityPost, ActivityPost.id == JoinRequest.activity_id)
         .where(
             or_(
                 and_(JoinRequest.requester_id == first_id, ActivityPost.owner_id == second_id),
@@ -261,6 +264,11 @@ def create_report(db: Session, reporter: User, body: ReportRequest, now: datetim
         raise AuthError(*CANNOT_REPORT_SELF)
     reported = db.get(User, reported_id)
     if reported is None:
+        raise AuthError(*USER_NOT_FOUND)
+    # Serialize report creation with account deletion so an open report cannot
+    # be inserted between its retention check and deletion of a member.
+    locked = db.scalars(select(User.id).where(User.id.in_((reporter.id, reported_id))).order_by(User.id).with_for_update()).all()
+    if len(locked) != 2:
         raise AuthError(*USER_NOT_FOUND)
     evidence = _build_evidence(db, reporter.id, reported, body.post_id)
 
@@ -417,8 +425,7 @@ def _suspension_out(user: User) -> SuspensionOut:
 def suspend_user(
     db: Session, admin: User, user_id: int, duration: str, now: datetime | None = None
 ) -> SuspensionOut:
-    """Suspends the account and signs it out on every device. A new suspension
-    replaces a running one. Deleting the member's posts and requests is WBS-8.3."""
+    """Suspend the account, cancel its matches and end its sessions."""
     now = _now(now)
     user = db.get(User, user_id)
     if user is None:
@@ -428,7 +435,27 @@ def suspend_user(
     length = SUSPENSION_LENGTH[duration]
     user.status = SUSPENDED
     user.suspended_until = now + length if length else None
+    activity_ids = db.scalars(
+        select(ActivityPost.id)
+        .join(Match, Match.activity_id == ActivityPost.id)
+        .join(JoinRequest, JoinRequest.id == Match.join_request_id)
+        .where(or_(ActivityPost.owner_id == user.id, JoinRequest.requester_id == user.id))
+        .order_by(ActivityPost.id)
+    ).all()
+    notices = []
+    for activity_id in activity_ids:
+        post = db.scalar(select(ActivityPost).where(ActivityPost.id == activity_id).with_for_update())
+        match = db.scalar(select(Match).where(Match.activity_id == activity_id).with_for_update())
+        if post is not None and match is not None:
+            notices.append(matches.cancel_locked(db, post, match, user.id, enforce_start=False))
+    # Remove pending requests sent by the member and all their open posts;
+    # cascades remove the corresponding requests, chats and messages.
+    db.execute(delete(JoinRequest).where(JoinRequest.requester_id == user.id, JoinRequest.status == "PENDING"))
+    db.flush()
+    db.execute(delete(ActivityPost).where(ActivityPost.owner_id == user.id, ActivityPost.status == "OPEN"))
     auth_service.revoke_all_sessions(db, user.id, now)  # commits
+    for recipient, data in notices:
+        matches.notify_cancelled(db, recipient, data)
     return _suspension_out(user)
 
 

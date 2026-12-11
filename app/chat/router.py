@@ -11,6 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.auth import service as auth_service
@@ -36,6 +37,7 @@ from app.chat.schemas import (
     validation_message,
 )
 from app.database.dependencies import DbSession
+from app.database.models import Chat
 from app.notifications.schemas import NotificationPayload
 from app.notifications.service import send_to_user
 
@@ -87,6 +89,7 @@ async def _authenticate(websocket: WebSocket, db) -> int | None:
 def _notify_partner(db, partner_id: int, chat_id: int) -> None:
     """Push for a partner who is not connected (FR-18); IDs only, no message text."""
     try:
+        request_id = db.scalar(select(Chat.join_request_id).where(Chat.id == chat_id))
         send_to_user(
             db,
             partner_id,
@@ -94,7 +97,7 @@ def _notify_partner(db, partner_id: int, chat_id: int) -> None:
                 type="MESSAGE",
                 title="New message",
                 body="You have a new message.",
-                data={"chat_id": str(chat_id)},
+                data={"chat_id": str(chat_id), **({"request_id": str(request_id)} if request_id else {})},
             ),
         )
     except Exception:

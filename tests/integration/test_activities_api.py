@@ -371,7 +371,7 @@ def test_delete_open_post_removes_its_pending_requests(
 
 
 @pytest.mark.parametrize("status", ["MATCHED", "CLOSED"])
-def test_only_open_posts_can_be_deleted(client, db, owner, venue, auth_headers, status):
+def test_closed_posts_can_be_deleted(client, db, owner, venue, auth_headers, status):
     headers = auth_headers(owner)
     created = create(client, headers, venue).json()
     db.query(ActivityPost).filter_by(id=created["id"]).update({"status": status})
@@ -379,9 +379,8 @@ def test_only_open_posts_can_be_deleted(client, db, owner, venue, auth_headers, 
 
     response = client.delete(f"/activities/{created['id']}", headers=headers)
 
-    assert response.status_code == 409
-    assert error_code(response) == "POST_NOT_OPEN"
-    assert db.query(ActivityPost).count() == 1
+    assert response.status_code == 204
+    assert db.query(ActivityPost).count() == 0
 
 
 def test_overlap_message_names_the_other_post(client, owner, venue, auth_headers):
