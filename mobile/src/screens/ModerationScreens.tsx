@@ -6,6 +6,7 @@ import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
 import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag } from "../components/DesignSystem";
 import { CURRENT_MEMBER_ID, usePrototypeData } from "../prototype/PrototypeData";
 import type { Report } from "../prototype/PrototypeData";
+import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { useModerationApi, type ModerationApi } from "../moderation/ModerationContext";
@@ -32,7 +33,7 @@ function DemoMemberProfileScreen() {
     return (
       <Page showTabs={false}>
         <PageHeader title="Profile unavailable" subtitle="This account can’t be viewed" onBack={() => navigation.goBack()} />
-        <Button label="Back to activities" variant="secondary" onPress={() => navigation.navigate("ActivityFeed")} />
+        <Button label="Back to activities" variant="secondary" onPress={() => openTab(navigation, "ActivityFeed")} />
       </Page>
     );
   }
@@ -284,7 +285,7 @@ function ApiMemberProfileScreen({ api }: { api: ModerationApi }) {
   useEffect(load, [load]);
 
   const back = () => navigation.goBack();
-  const toFeed = () => navigation.navigate("ActivityFeed");
+  const toFeed = () => openTab(navigation, "ActivityFeed");
   if (isMe || member.status === "missing") return <Unavailable onBack={back} onFeed={toFeed} />;
   if (member.status !== "ready") {
     return (

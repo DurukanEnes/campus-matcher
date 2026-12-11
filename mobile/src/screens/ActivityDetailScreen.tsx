@@ -7,6 +7,7 @@ import { Avatar, Button, Card, Field, Page, PageHeader, Tag } from "../component
 import { useJoinActivityApi, type JoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { CURRENT_MEMBER_ID, checkJoinRequest, usePrototypeData } from "../prototype/PrototypeData";
 import type { Activity, SendRequestResult } from "../prototype/PrototypeData";
+import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 
@@ -61,7 +62,7 @@ export default function ActivityDetailScreen() {
     return (
       <Page showTabs={false}>
         <PageHeader title="Plan not found" subtitle="It may have ended or been removed" onBack={() => navigation.goBack()} />
-        <Button label="Back to activities" onPress={() => navigation.navigate("ActivityFeed")} />
+        <Button label="Back to activities" onPress={() => openTab(navigation, "ActivityFeed")} />
       </Page>
     );
   }
@@ -155,7 +156,7 @@ export default function ActivityDetailScreen() {
           ) : requestState === "duplicate" ? (
             <Button label="View your sent requests" variant="secondary" onPress={() => navigation.navigate("Requests", { tab: "Sent" })} />
           ) : (
-            <Button label="Back to activities" variant="secondary" onPress={() => navigation.navigate("ActivityFeed")} />
+            <Button label="Back to activities" variant="secondary" onPress={() => openTab(navigation, "ActivityFeed")} />
           )}
         </Card>
       )}

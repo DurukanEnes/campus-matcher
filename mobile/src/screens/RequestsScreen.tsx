@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag } from "../components/DesignSystem";
 import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { getHiddenMemberIds, usePrototypeData } from "../prototype/PrototypeData";
+import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 
@@ -70,7 +71,7 @@ export default function RequestsScreen() {
   );
 
   return (
-    <Page activeTab="Requests" onTabSelect={(name) => navigation.navigate(name)}>
+    <Page activeTab="Requests" onTabSelect={(name) => openTab(navigation, name)}>
       <PageHeader title="A little inbox" subtitle="Good things start with hello" />
       <View style={styles.tabs}>
         {(["Incoming", "Sent"] as const).map((name) => (

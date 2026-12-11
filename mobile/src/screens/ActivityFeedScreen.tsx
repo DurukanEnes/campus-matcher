@@ -8,6 +8,7 @@ import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { feedQuery } from "../joinActivity/joinActivityService";
 import { CURRENT_MEMBER_ID, getHiddenMemberIds, usePrototypeData } from "../prototype/PrototypeData";
 import type { Activity, ActivityCategory } from "../prototype/PrototypeData";
+import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, spacing, typography } from "../theme/tokens";
 
@@ -100,7 +101,7 @@ export default function ActivityFeedScreen() {
   const hasFilters = filters.category !== "All" || filters.hour !== "Any time" || filters.venue.trim() !== "";
 
   return (
-    <Page activeTab="ActivityFeed" onTabSelect={(tab) => navigation.navigate(tab)}>
+    <Page activeTab="ActivityFeed" onTabSelect={(tab) => openTab(navigation, tab)}>
       <PageHeader title="Find your people" subtitle="Open plans around campus" />
       <View style={styles.searchBox}>
         <Text style={styles.searchIcon}>⌕</Text>

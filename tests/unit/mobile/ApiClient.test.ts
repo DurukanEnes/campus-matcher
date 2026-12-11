@@ -6,8 +6,8 @@ describe("API Client Configuration", () => {
     expect(apiClient.defaults.baseURL).toBe(process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000");
   });
 
-  test("sets request timeout to 10 seconds", () => {
-    expect(apiClient.defaults.timeout).toBe(10000);
+  test("sets request timeout to 60 seconds, so a sleeping server can wake up", () => {
+    expect(apiClient.defaults.timeout).toBe(60000);
   });
 });
 

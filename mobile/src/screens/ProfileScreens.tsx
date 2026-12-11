@@ -4,6 +4,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { useAuth } from "../auth/AuthContext";
 import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag, Field } from "../components/DesignSystem";
+import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { useModerationApi } from "../moderation/ModerationContext";
 import { useProfile } from "../profile/ProfileContext";
@@ -31,7 +32,7 @@ export function ProfileScreen() {
   const moderation = useModerationApi();
   const isAdmin = moderation ? moderation.isAdmin : role === "admin";
   return (
-    <Page activeTab="Profile" onTabSelect={(tab) => navigation.navigate(tab)}>
+    <Page activeTab="Profile" onTabSelect={(tab) => openTab(navigation, tab)}>
       <PageHeader title="Your corner" subtitle="A little about you" />
       {profile ? (
         <ProfileDetails profile={profile} onEdit={() => navigation.navigate("EditProfile")} />

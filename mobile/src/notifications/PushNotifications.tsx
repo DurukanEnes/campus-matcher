@@ -28,11 +28,15 @@ export function PushNotifications({
 }) {
   const { session } = useAuth();
   const pending = useRef<NotificationRoute>(undefined);
+  const signedIn = useRef(session !== null);
+  signedIn.current = session !== null;
 
   useEffect(showNotificationsInForeground, []);
 
   const navigate = useCallback(
     (name: NotificationRoute["name"], params: NotificationRoute["params"]) => {
+      // Requests and chats belong to a member; after sign-out a tap only opens the app.
+      if (!signedIn.current) return;
       const route = { name, params } as NotificationRoute;
       if (navigation.isReady()) open(navigation, route);
       else pending.current = route;
