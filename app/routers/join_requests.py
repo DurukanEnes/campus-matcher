@@ -1,7 +1,7 @@
 """Join-request and match endpoints (WBS-5.2)."""
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 
 from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -16,12 +16,14 @@ from app.database.dependencies import DbSession
 from app.database.models import (
     ActivityPost,
     Block,
+    Category,
     Chat,
     JoinRequest,
     Match,
     Message,
     User,
     UserProfile,
+    Venue,
 )
 from app.notifications.schemas import NotificationPayload
 from app.notifications.service import send_to_user
@@ -50,6 +52,19 @@ class JoinRequestCreate(BaseModel):
         return value
 
 
+class RequestActivityDetails(BaseModel):
+    """The plan associated with a request, including after it leaves the feed."""
+
+    id: int
+    owner_id: int
+    owner_name: str | None
+    category: str
+    venue: str
+    planned_date: date
+    start_time: time
+    end_time: time
+
+
 class JoinRequestResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -62,6 +77,7 @@ class JoinRequestResponse(BaseModel):
     responded_at: datetime | None
     chat_id: int | None = None
     match_id: int | None = None
+    activity: RequestActivityDetails
 
 
 class RequesterProfileResponse(BaseModel):
@@ -90,8 +106,33 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _response(request: JoinRequest, chat_id: int | None, match_id: int | None = None) -> JoinRequestResponse:
-    return JoinRequestResponse.model_validate(request).model_copy(update={"chat_id": chat_id, "match_id": match_id})
+def _activity_details(activity: ActivityPost, category: str, venue: str, owner_name: str | None) -> RequestActivityDetails:
+    return RequestActivityDetails(
+        id=activity.id, owner_id=activity.owner_id, owner_name=owner_name,
+        category=category, venue=venue, planned_date=activity.planned_date,
+        start_time=activity.start_time, end_time=activity.end_time,
+    )
+
+
+def _load_activity_details(db: Session, activity: ActivityPost) -> RequestActivityDetails:
+    category, venue, owner_name = db.execute(
+        select(Category.name, Venue.name, UserProfile.full_name)
+        .select_from(ActivityPost)
+        .join(Category, Category.id == ActivityPost.category_id)
+        .join(Venue, Venue.id == ActivityPost.venue_id)
+        .outerjoin(UserProfile, UserProfile.user_id == ActivityPost.owner_id)
+        .where(ActivityPost.id == activity.id)
+    ).one()
+    return _activity_details(activity, category, venue, owner_name)
+
+
+def _response(request: JoinRequest, chat_id: int | None, activity: RequestActivityDetails,
+              match_id: int | None = None) -> JoinRequestResponse:
+    return JoinRequestResponse(
+        id=request.id, activity_id=request.activity_id, requester_id=request.requester_id,
+        request_message=request.request_message, status=request.status, created_at=request.created_at,
+        responded_at=request.responded_at, chat_id=chat_id, match_id=match_id, activity=activity,
+    )
 
 
 def _error(status_code: int, code: str, message: str) -> HTTPException:
@@ -251,8 +292,9 @@ def create_join_request(
         db.add(chat)
         db.flush()
         db.add(Message(chat_id=chat.id, sender_id=current_user.id, content=request.request_message))
+        request_out = _response(request, chat.id, _load_activity_details(db, activity))
+        owner_id = activity.owner_id
         db.commit()
-        db.refresh(request)
     except IntegrityError as exc:
         db.rollback()
         raise _error(
@@ -263,27 +305,34 @@ def create_join_request(
 
     _notify_safely(
         db,
-        activity.owner_id,
+        owner_id,
         NotificationPayload(
             type="JOIN_REQUEST",
             title="New join request",
             body="Someone sent you a request to join your activity.",
-            data={"activity_id": str(activity_id), "request_id": str(request.id), "chat_id": str(chat.id)},
+            data={"activity_id": str(activity_id), "request_id": str(request_out.id), "chat_id": str(request_out.chat_id)},
         ),
     )
-    return _response(request, chat.id)
+    return request_out
 
 
 @router.get("/requests/sent", response_model=list[JoinRequestResponse], responses=_errors)
 def get_sent_requests(current_user: CurrentUser, db: DbSession) -> list[JoinRequestResponse]:
     rows = db.execute(
-        select(JoinRequest, Chat.id, Match.id)
+        select(JoinRequest, Chat.id, Match.id, ActivityPost, Category.name, Venue.name, UserProfile.full_name)
+        .join(ActivityPost, ActivityPost.id == JoinRequest.activity_id)
+        .join(Category, Category.id == ActivityPost.category_id)
+        .join(Venue, Venue.id == ActivityPost.venue_id)
+        .outerjoin(UserProfile, UserProfile.user_id == ActivityPost.owner_id)
         .outerjoin(Chat, Chat.join_request_id == JoinRequest.id)
         .outerjoin(Match, Match.join_request_id == JoinRequest.id)
         .where(JoinRequest.requester_id == current_user.id)
         .order_by(JoinRequest.created_at.desc(), JoinRequest.id.desc())
     ).all()
-    return [_response(request, chat_id, match_id) for request, chat_id, match_id in rows]
+    return [
+        _response(request, chat_id, _activity_details(activity, category, venue, owner_name), match_id)
+        for request, chat_id, match_id, activity, category, venue, owner_name in rows
+    ]
 
 
 @router.delete("/requests/{request_id}", status_code=204, responses=_errors)
@@ -340,6 +389,8 @@ def get_incoming_requests(
             "Only the activity owner can view incoming requests.",
         )
 
+    activity_details = _load_activity_details(db, activity)
+
     rows = db.execute(
         select(JoinRequest, UserProfile, Chat.id, Match.id)
         .outerjoin(UserProfile, UserProfile.user_id == JoinRequest.requester_id)
@@ -360,6 +411,7 @@ def get_incoming_requests(
             responded_at=request.responded_at,
             chat_id=chat_id,
             match_id=match_id,
+            activity=activity_details,
             requester_profile=RequesterProfileResponse(
                 full_name=profile.full_name if profile else None,
                 faculty=profile.faculty if profile else None,

@@ -369,6 +369,16 @@ def test_owner_can_get_incoming_requests_with_requester_profile(
             "responded_at": None,
             "chat_id": db.query(Chat).filter_by(join_request_id=request.id).one().id,
             "match_id": None,
+            "activity": {
+                "id": activity.id,
+                "owner_id": owner.id,
+                "owner_name": None,
+                "category": "Library",
+                "venue": "Mustafa İnan Library",
+                "planned_date": "2026-12-07",
+                "start_time": "14:00:00",
+                "end_time": "16:00:00",
+            },
             "requester_profile": {
                 "full_name": "Mert Demir",
                 "faculty": "Electrical and Electronics",
