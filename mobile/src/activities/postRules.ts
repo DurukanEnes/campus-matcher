@@ -3,7 +3,8 @@
 
 import type { ActivityCategory } from "../prototype/PrototypeData";
 
-// Predefined İTÜ campus venues per category. WBS-4.3b loads them from the venue API (WBS-4.1).
+// Predefined İTÜ campus venues per category for demo mode. With the API, the form
+// loads them from the venue list (WBS-4.1, WBS-4.3b).
 export const VENUES: Record<ActivityCategory, string[]> = {
   Library: ["Mustafa İnan Library", "Central Library"],
   Gym: ["Ayazağa Campus Gym", "Indoor Sports Hall"],
@@ -47,9 +48,13 @@ function startOfMinute(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), date.getHours(), date.getMinutes());
 }
 
-export function validatePost(draft: PostDraft, now: Date): PostErrors {
+export function validatePost(
+  draft: PostDraft,
+  now: Date,
+  venues: readonly string[] = VENUES[draft.category],
+): PostErrors {
   const errors: PostErrors = {};
-  if (!draft.venue || !VENUES[draft.category].includes(draft.venue)) {
+  if (!draft.venue || !venues.includes(draft.venue)) {
     errors.venue = "Choose a venue from the list.";
   }
 

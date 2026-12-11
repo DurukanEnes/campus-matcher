@@ -1,9 +1,18 @@
-import { useNavigation } from "@react-navigation/native";
+import { useCallback, useRef, useState } from "react";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  defaultActivityService,
+  toActivityApiError,
+  usePostOwner,
+  type ActivityService,
+} from "../activities/activityService";
 import ActivityCard from "../components/ActivityCard";
 import { Avatar, BrandMark, Button, Page, SectionTitle, Tag } from "../components/DesignSystem";
-import { usePrototypeData } from "../prototype/PrototypeData";
+import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
+import { fromOwnActivity, initialsOf } from "../joinActivity/joinActivityService";
+import { usePrototypeData, type Activity } from "../prototype/PrototypeData";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 import type { RootStackParamList } from "../navigation/types";
 
@@ -19,13 +28,65 @@ function todayLabel(date: Date): string {
   return `${WEEKDAYS[date.getDay()]}, ${MONTHS[date.getMonth()]} ${date.getDate()}`;
 }
 
-export default function HomeScreen({ now = () => new Date() }: { now?: () => Date }) {
+type OwnPosts = { items: Activity[]; status: "loading" | "ready" | "error"; error: string | null };
+
+type HomeScreenProps = {
+  now?: () => Date;
+  /** For tests; the app uses the shared API client. */
+  activityService?: ActivityService;
+};
+
+export default function HomeScreen({ now = () => new Date(), activityService = defaultActivityService }: HomeScreenProps) {
   const navigation = useNavigation<Navigation>();
-  const { activities, requests } = usePrototypeData();
-  const myActivities = activities.filter((activity) => activity.host === "You");
+  const prototype = usePrototypeData();
+  const owner = usePostOwner();
+  const joinApi = useJoinActivityApi();
+  const [ownPosts, setOwnPosts] = useState<OwnPosts>({ items: [], status: "loading", error: null });
+
+  const nowRef = useRef(now);
+  nowRef.current = now;
+  const load = useRef(0);
+  const loadIncoming = joinApi?.loadIncoming;
+
+  // FR-08: with the API, Home lists the member's own posts, read again each time Home is shown.
+  const refresh = useCallback(() => {
+    if (!owner) return;
+    const current = ++load.current;
+    setOwnPosts((posts) => ({ ...posts, status: "loading", error: null }));
+    activityService
+      .listMine()
+      .then((bodies) => {
+        if (current !== load.current) return;
+        const items = bodies
+          .filter((body) => body.status !== "CLOSED")
+          .map((body) => fromOwnActivity(body, owner, nowRef.current()));
+        setOwnPosts({ items, status: "ready", error: null });
+      })
+      .catch((error: unknown) => {
+        if (current !== load.current) return;
+        setOwnPosts((posts) => ({ ...posts, status: "error", error: toActivityApiError(error).message }));
+      });
+  }, [activityService, owner]);
+
+  useFocusEffect(refresh);
+  // Kept apart so that a new inbox loader (e.g. once the profile name arrives) doesn't reload the posts.
+  useFocusEffect(
+    useCallback(() => {
+      loadIncoming?.();
+    }, [loadIncoming]),
+  );
+
+  const myActivities = owner
+    ? ownPosts.items
+    : prototype.activities.filter((activity) => activity.host === "You");
+  const requests = joinApi && owner ? joinApi.incoming.requests : prototype.requests;
   const pendingRequests = requests.filter(
     (request) => request.direction === "incoming" && request.status === "pending",
   ).length;
+  const openPost = (activity: Activity) =>
+    owner
+      ? navigation.navigate("CreateActivity", { activityId: activity.id })
+      : navigation.navigate("ActivityDetail", { activityId: activity.id });
 
   return (
     <Page
@@ -45,7 +106,7 @@ export default function HomeScreen({ now = () => new Date() }: { now?: () => Dat
           accessibilityLabel="Open profile"
           onPress={() => navigation.navigate("Profile")}
         >
-          <Avatar initials="EO" size={42} />
+          <Avatar initials={owner ? initialsOf(owner.name) : "EO"} size={42} />
         </Pressable>
       </View>
 
@@ -96,13 +157,19 @@ export default function HomeScreen({ now = () => new Date() }: { now?: () => Dat
           </Pressable>
         }
       />
-      {myActivities.length ? (
+      {owner && ownPosts.status === "loading" && !ownPosts.items.length ? (
+        <View style={styles.loading}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={styles.emptyCopy}>Loading your plans…</Text>
+        </View>
+      ) : owner && ownPosts.status === "error" ? (
+        <View style={styles.emptyCard}>
+          <Text accessibilityRole="alert" style={styles.errorText}>{ownPosts.error}</Text>
+          <Button label="Try again" variant="secondary" onPress={refresh} />
+        </View>
+      ) : myActivities.length ? (
         myActivities.map((activity) => (
-          <ActivityCard
-            key={activity.id}
-            activity={activity}
-            onPress={() => navigation.navigate("ActivityDetail", { activityId: activity.id })}
-          />
+          <ActivityCard key={activity.id} activity={activity} onPress={() => openPost(activity)} />
         ))
       ) : (
         <View style={styles.emptyCard}>
@@ -144,11 +211,13 @@ export default function HomeScreen({ now = () => new Date() }: { now?: () => Dat
         {pendingRequests ? <Tag label={`${pendingRequests} NEW`} /> : <Text style={styles.chevron}>›</Text>}
       </Pressable>
 
-      <View style={styles.demoNote}>
-        <Text style={styles.demoNoteText}>
-          Prototype preview · Sample activities and profile data
-        </Text>
-      </View>
+      {owner ? null : (
+        <View style={styles.demoNote}>
+          <Text style={styles.demoNoteText}>
+            Prototype preview · Sample activities and profile data
+          </Text>
+        </View>
+      )}
     </Page>
   );
 }
@@ -176,6 +245,8 @@ const styles = StyleSheet.create({
   emptyCard: { gap: spacing.md, borderRadius: radii.lg, padding: spacing.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
   emptyTitle: { color: colors.ink, fontSize: typography.heading, fontWeight: "700" },
   emptyCopy: { color: colors.muted, fontSize: typography.label, lineHeight: 20 },
+  errorText: { color: colors.danger, fontSize: typography.label, lineHeight: 20 },
+  loading: { alignItems: "center", gap: spacing.md, paddingVertical: spacing.xl },
   requestCard: { flexDirection: "row", alignItems: "center", gap: spacing.md, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, padding: spacing.lg },
   requestIcon: { width: 42, height: 42, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.peach },
   requestGlyph: { color: colors.ink, fontSize: 21 },
