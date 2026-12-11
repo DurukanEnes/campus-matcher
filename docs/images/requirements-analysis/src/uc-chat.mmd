@@ -1,0 +1,9 @@
+flowchart LR
+    Member["UT-01 İTÜ member<br/>(owner or requester)"]
+    Push["UT-05 Push notification service"]
+    subgraph System["CampusMatcher — chat and notifications"]
+        UC09(["UC-09 Chat about the meeting point"])
+        UC10(["UC-10 Open a notification"])
+    end
+    Member --- UC09 & UC10
+    UC09 & UC10 --- Push

@@ -1,0 +1,32 @@
+flowchart LR
+    Member["UT-01<br/>İTÜ member"]
+    Admin["UT-02<br/>Administrator"]
+    Scheduler["UT-03<br/>System scheduler"]
+    Email["UT-04<br/>E-mail service"]
+    Push["UT-05<br/>Push notification service"]
+    subgraph System["CampusMatcher"]
+        direction TB
+        UC01(["UC-01 Register account"])
+        UC02(["UC-02 Log in"])
+        UC15(["UC-15 Reset password"])
+        UC03(["UC-03 Manage profile"])
+        UC16(["UC-16 Delete account"])
+        UC04(["UC-04 Create activity post"])
+        UC05(["UC-05 Manage own posts"])
+        UC06(["UC-06 Browse and filter feed"])
+        UC07(["UC-07 Send join request"])
+        UC08(["UC-08 Respond to join request"])
+        UC17(["UC-17 Withdraw request or cancel match"])
+        UC09(["UC-09 Chat about the meeting point"])
+        UC10(["UC-10 Open a notification"])
+        UC11(["UC-11 Block a member"])
+        UC12(["UC-12 Report a member or post"])
+        UC13(["UC-13 Review reports and suspend account"])
+        UC14(["UC-14 Delete the day's activities"])
+    end
+    Member --- UC01 & UC02 & UC15 & UC03 & UC16 & UC04 & UC05 & UC06 & UC07 & UC08 & UC17 & UC09 & UC10 & UC11 & UC12
+    Admin -->|generalization| Member
+    Admin --- UC13
+    Scheduler --- UC14
+    UC01 & UC15 --- Email
+    UC07 & UC08 & UC09 & UC10 & UC17 --- Push
