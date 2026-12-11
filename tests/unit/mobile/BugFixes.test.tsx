@@ -3,9 +3,9 @@ import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 
 import { AuthProvider } from "../../../mobile/src/auth/AuthContext";
 import { createMockAuthService } from "../../../mobile/src/auth/mockAuthService";
 import { JoinActivityProvider } from "../../../mobile/src/joinActivity/JoinActivityContext";
-import { createJoinActivityService } from "../../../mobile/src/joinActivity/joinActivityService";
+import { createJoinActivityService, joinActivityError, type JoinActivityService } from "../../../mobile/src/joinActivity/joinActivityService";
 import { ProfileProvider, useProfile } from "../../../mobile/src/profile/ProfileContext";
-import { DEMO_PROFILE, ProfileError, createMockProfileService, type ProfileService } from "../../../mobile/src/profile/profileService";
+import { DEMO_PROFILE, ProfileError, createMockProfileService, toProfileUpdate, type ProfileService } from "../../../mobile/src/profile/profileService";
 import { PrototypeProvider, type Activity } from "../../../mobile/src/prototype/PrototypeData";
 import ActivityDetailScreen from "../../../mobile/src/screens/ActivityDetailScreen";
 import ActivityFeedScreen, { filterFeed } from "../../../mobile/src/screens/ActivityFeedScreen";
@@ -148,4 +148,75 @@ test("a notification switches the open Requests screen to its tab", async () => 
   mockParams = { tab: "Sent" };
   await view.rerender(tree());
   expect(isSelected("Sent")).toBe(true);
+});
+
+describe("a faculty without a department", () => {
+  const facultyOnly = { ...DEMO_PROFILE, faculty: "Faculty of Mines", department: "" };
+  const openForm = async () => {
+    const service = createMockProfileService(facultyOnly);
+    const update = jest.spyOn(service, "updateMyProfile");
+    await render(
+      <AuthProvider service={createMockAuthService()}>
+        <PrototypeProvider>
+          <ProfileProvider service={service}><EditProfileScreen /></ProfileProvider>
+        </PrototypeProvider>
+      </AuthProvider>,
+    );
+    return { update, field: await screen.findByLabelText("Faculty or department") };
+  };
+
+  test("is filled in on the edit form and not sent when it wasn't changed", async () => {
+    const { update, field } = await openForm();
+    expect(field.props.value).toBe("Faculty of Mines");
+
+    await fireEvent.changeText(screen.getByLabelText("Name"), "Ada Demir");
+    await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
+    expect(update).toHaveBeenCalledWith({ name: "Ada Demir" });
+  });
+
+  test("can be cleared", async () => {
+    const { update, field } = await openForm();
+    await fireEvent.changeText(field, "");
+    await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
+    expect(update).toHaveBeenCalledWith({ department: "", faculty: "" });
+    expect(toProfileUpdate({ department: "", faculty: "" })).toEqual({ department: null, faculty: null });
+  });
+});
+
+describe("the request inbox when one post fails", () => {
+  const post = (id: number) => ({
+    id, category: "Gym", venue: "Ayazağa Campus Gym", planned_date: "2026-12-12",
+    start_time: "18:30:00", end_time: "19:30:00", note: null, status: "OPEN",
+  });
+  const request = {
+    id: 5, activity_id: 12, requester_id: 2, message: "Can I join?", status: "PENDING", created_at: "2026-12-11T08:00:00Z",
+    requester_profile: { full_name: "Ada Demir", faculty: null, department: null },
+  };
+  const openInbox = async (failure: unknown) => {
+    const service: JoinActivityService = {
+      ...createJoinActivityService({} as never),
+      getMyActivities: jest.fn(async () => [post(11), post(12)] as never),
+      getIncomingRequests: jest.fn(async (id: number) => {
+        if (id === 11) throw failure;
+        return [request] as never;
+      }),
+      getSentRequests: jest.fn(async () => []),
+    };
+    mockParams = { tab: "Incoming" };
+    await render(
+      <PrototypeProvider>
+        <JoinActivityProvider service={service} me={{ id: 1, name: "Ece", department: "" }}><RequestsScreen /></JoinActivityProvider>
+      </PrototypeProvider>,
+    );
+  };
+
+  test("a removed post doesn't hide the other requests", async () => {
+    await openInbox(joinActivityError("not-found"));
+    expect(await screen.findByText(/Ada Demir/)).toBeTruthy();
+  });
+
+  test("a lost connection is still reported", async () => {
+    await openInbox(joinActivityError("NETWORK"));
+    expect(await screen.findByText(/Can’t reach CampusMatcher/)).toBeTruthy();
+  });
 });

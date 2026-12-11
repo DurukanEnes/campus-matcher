@@ -387,9 +387,10 @@ describe("admin review (US-14, FR-22, FR-23)", () => {
     await renderAs(backend, ADMIN, <AdminReportsScreen />, service);
     await screen.findByText("Spam · Today");
 
+    await fireEvent.press(screen.getByRole("button", { name: "7 days" }));
     await fireEvent.press(screen.getByRole("button", { name: "Suspend account" }));
-    expect(alertSpy).toHaveBeenCalledWith("Suspend Ada Demir?", expect.any(String), expect.any(Array));
-    await pressAlertButton("7 days");
+    expect(alertSpy).toHaveBeenCalledWith("Suspend Ada Demir for 7 days?", expect.any(String), expect.any(Array));
+    await pressAlertButton("Suspend");
 
     expect(service.suspendFromReport).toHaveBeenCalledWith("1", "7_DAYS");
     expect(await screen.findByText("No open reports.")).toBeTruthy();
@@ -399,6 +400,56 @@ describe("admin review (US-14, FR-22, FR-23)", () => {
     expect(await screen.findByText("RESOLVED")).toBeTruthy();
     expect(screen.getByText("Account suspended")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Suspend account" })).toBeNull();
+  });
+
+  test.each([
+    ["1 day", "1_DAY"],
+    ["7 days", "7_DAYS"],
+    ["Permanently", "PERMANENT"],
+  ])("FR-22: %s can be chosen on Android, where an alert shows three buttons at most", async (label, duration) => {
+    const backend = await withReport();
+    const service = backend.moderationFor(ADMIN.id);
+    await renderAs(backend, ADMIN, <AdminReportsScreen />, service);
+    await fireEvent.press(await screen.findByRole("button", { name: label }));
+    await fireEvent.press(screen.getByRole("button", { name: "Suspend account" }));
+
+    expect(alertSpy.mock.calls.at(-1)?.[2]?.length).toBeLessThanOrEqual(3);
+    await pressAlertButton("Suspend");
+    expect(service.suspendFromReport).toHaveBeenCalledWith("1", duration);
+  });
+
+  test("a slow answer for the open tab doesn't replace the handled list", async () => {
+    const backend = await withReport();
+    const service = backend.moderationFor(ADMIN.id);
+    const open = await service.listReports("open");
+    let answer!: (reports: AdminReport[]) => void;
+    service.listReports.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await renderAs(backend, ADMIN, <AdminReportsScreen />, service);
+    await fireEvent.press(screen.getByRole("button", { name: "Handled" }));
+    await screen.findByText("No handled reports yet.");
+
+    await act(async () => answer(open));
+
+    expect(screen.getByText("No handled reports yet.")).toBeTruthy();
+    expect(screen.queryByText("Spam · Today")).toBeNull();
+  });
+
+  test("an action that ends after a tab switch reloads the tab that is open", async () => {
+    const backend = await withReport();
+    const service = backend.moderationFor(ADMIN.id);
+    let finish!: () => void;
+    service.suspendFromReport.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    await renderAs(backend, ADMIN, <AdminReportsScreen />, service);
+    await fireEvent.press(await screen.findByRole("button", { name: "Suspend account" }));
+    const buttons = alertSpy.mock.calls.at(-1)?.[2] as AlertButton[];
+    await act(async () => buttons[1].onPress?.());
+    await fireEvent.press(screen.getByRole("button", { name: "Handled" }));
+    await screen.findByText("No handled reports yet.");
+
+    await act(async () => finish());
+
+    expect(service.listReports).toHaveBeenLastCalledWith("handled");
+    expect(await screen.findByText("No handled reports yet.")).toBeTruthy();
   });
 
   test("cancelling a suspension changes nothing", async () => {
@@ -481,8 +532,9 @@ test("WBS-8.2b done: a member reports a post and an administrator suspends its h
   // The administrator suspends Ada from the report.
   mockParams = undefined;
   const admin = await renderAs(backend, ADMIN, <AdminReportsScreen />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Suspend account" }));
-  await pressAlertButton("Permanently");
+  await fireEvent.press(await screen.findByRole("button", { name: "Permanently" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Suspend account" }));
+  await pressAlertButton("Suspend");
   expect(await screen.findByText("No open reports.")).toBeTruthy();
   expect(backend.suspended.has(ADA.id)).toBe(true);
   await admin.unmount();

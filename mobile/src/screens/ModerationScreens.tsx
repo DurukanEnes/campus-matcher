@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -427,11 +427,58 @@ function ApiSafetyScreen({ api }: { api: ModerationApi }) {
   );
 }
 
-const suspensionChoices: { text: string; duration: SuspensionDuration }[] = [
-  { text: "1 day", duration: "1_DAY" },
-  { text: "7 days", duration: "7_DAYS" },
-  { text: "Permanently", duration: "PERMANENT" },
+const suspensionChoices: { label: string; inSentence: string; duration: SuspensionDuration }[] = [
+  { label: "1 day", inSentence: "for 1 day", duration: "1_DAY" },
+  { label: "7 days", inSentence: "for 7 days", duration: "7_DAYS" },
+  { label: "Permanently", inSentence: "permanently", duration: "PERMANENT" },
 ];
+
+/**
+ * What an administrator can do with an open report. The duration is picked on the screen
+ * because an Android alert shows at most three buttons.
+ */
+function ReportActions({
+  report,
+  busy,
+  onDismiss,
+  onSuspend,
+}: {
+  report: AdminReport;
+  busy: boolean;
+  onDismiss: () => void;
+  onSuspend: (duration: SuspensionDuration) => void;
+}) {
+  const [choice, setChoice] = useState(suspensionChoices[0]);
+  const confirmSuspend = () =>
+    Alert.alert(
+      `Suspend ${report.reportedMember} ${choice.inSentence}?`,
+      choice.duration === "PERMANENT"
+        ? "They will be signed out, can’t log in again, and their open posts will be hidden from the feed."
+        : "They will be signed out, can’t log in until the suspension ends, and their open posts will be hidden from the feed.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Suspend", style: "destructive", onPress: () => onSuspend(choice.duration) },
+      ],
+    );
+
+  return (
+    <View style={styles.actions}>
+      <Button label="Dismiss report" variant="secondary" disabled={busy} onPress={onDismiss} />
+      <SectionTitle title="Suspend for" />
+      <View style={styles.durations}>
+        {suspensionChoices.map((item) => (
+          <Chip
+            key={item.duration}
+            label={item.label}
+            selected={item.duration === choice.duration}
+            onPress={() => setChoice(item)}
+          />
+        ))}
+      </View>
+      <Button label="Suspend account" variant="danger" disabled={busy} onPress={confirmSuspend} />
+    </View>
+  );
+}
 
 function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
   const navigation = useNavigation<Navigation>();
@@ -442,15 +489,27 @@ function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const apiTab: ApiReportTab = tab === "Open" ? "open" : "handled";
 
+  // Only the newest load may fill the list: a slow answer for the other tab is dropped.
+  const newestLoad = useRef(0);
   const load = useCallback(() => {
     if (!api.isAdmin) return;
+    const current = ++newestLoad.current;
     setReports({ status: "loading" });
     api.service.listReports(apiTab).then(
-      (data) => setReports({ status: "ready", data }),
-      (error: Error) => setReports({ status: "error", message: error.message }),
+      (data) => {
+        if (current === newestLoad.current) setReports({ status: "ready", data });
+      },
+      (error: Error) => {
+        if (current === newestLoad.current) setReports({ status: "error", message: error.message });
+      },
     );
   }, [api.isAdmin, api.service, apiTab]);
-  useEffect(load, [load]);
+  // An action that ends after a tab switch must reload the tab that is open by then.
+  const loadOpenTab = useRef(load);
+  useEffect(() => {
+    loadOpenTab.current = load;
+    load();
+  }, [load]);
 
   if (!api.isAdmin) {
     return (
@@ -473,21 +532,8 @@ function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
       setActionError((error as Error).message);
     }
     setBusy(false);
-    load();
+    loadOpenTab.current();
   };
-  const confirmSuspend = (report: AdminReport) =>
-    Alert.alert(
-      `Suspend ${report.reportedMember}?`,
-      "They will be signed out, can’t log in until the suspension ends, and their open posts will be hidden from the feed.",
-      [
-        { text: "Cancel", style: "cancel" },
-        ...suspensionChoices.map(({ text, duration }) => ({
-          text,
-          style: "destructive" as const,
-          onPress: () => void act(() => api.service.suspendFromReport(report.id, duration)),
-        })),
-      ],
-    );
 
   const visible = reports.status === "ready" ? reports.data : [];
   const selected = visible.find((report) => report.id === selectedId) ?? visible[0];
@@ -543,15 +589,13 @@ function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
                 {selected.reportedMemberSuspended ? <Text style={styles.suspended}>Account suspended</Text> : null}
               </Card>
               {selected.status === "pending" ? (
-                <View style={styles.actions}>
-                  <Button
-                    label="Dismiss report"
-                    variant="secondary"
-                    disabled={busy}
-                    onPress={() => void act(() => api.service.dismissReport(selected.id))}
-                  />
-                  <Button label="Suspend account" variant="danger" disabled={busy} onPress={() => confirmSuspend(selected)} />
-                </View>
+                <ReportActions
+                  key={selected.id}
+                  report={selected}
+                  busy={busy}
+                  onDismiss={() => void act(() => api.service.dismissReport(selected.id))}
+                  onSuspend={(duration) => void act(() => api.service.suspendFromReport(selected.id, duration))}
+                />
               ) : null}
             </>
           ) : null}
@@ -575,6 +619,7 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.ink, fontSize: typography.label, fontWeight: "700" },
   actions: { gap: spacing.sm, marginTop: spacing.lg },
   tabs: { flexDirection: "row", gap: spacing.sm, marginVertical: spacing.lg },
+  durations: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   adminNotice: { padding: spacing.md, borderRadius: radii.md, backgroundColor: colors.lavender, alignItems: "center" },
   adminNoticeText: { color: colors.ink, fontSize: 10, fontWeight: "800", letterSpacing: 1.2 },
   reportBody: { color: colors.ink, fontSize: typography.label, lineHeight: 20, marginTop: spacing.sm },

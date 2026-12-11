@@ -219,7 +219,17 @@ export function JoinActivityProvider({
     const load = ++inboxLoad.current;
     setIncoming((current) => ({ ...current, status: "loading", error: null }));
     loadOwnActivities()
-      .then((own) => Promise.all(own.map((activity) => service.getIncomingRequests(Number(activity.id)))))
+      .then((own) =>
+        Promise.all(
+          own.map((activity) =>
+            service.getIncomingRequests(Number(activity.id)).catch((error: unknown) => {
+              // A post removed meanwhile has no requests; it must not empty the whole inbox.
+              if (toJoinActivityError(error).code === "not-found") return [];
+              throw error;
+            }),
+          ),
+        ),
+      )
       .then((lists) => {
         if (load !== inboxLoad.current) return;
         setIncoming({ requests: lists.flat().map(fromIncomingRequest), status: "ready", error: null });

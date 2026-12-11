@@ -128,7 +128,7 @@ export function EditProfileScreen() {
 function EditProfileForm({ profile, onDone }: { profile: MyProfile; onDone: () => void }) {
   const { save } = useProfile();
   const [name, setName] = useState(profile.name);
-  const [department, setDepartment] = useState(profile.department);
+  const [department, setDepartment] = useState(departmentLabel(profile));
   const [interestText, setInterestText] = useState(profile.interests.join(", "));
   const [activityPreferences, setActivityPreferences] = useState<ActivityCategory[]>(profile.activityPreferences);
   const [errors, setErrors] = useState<ProfileFormErrors>({});
