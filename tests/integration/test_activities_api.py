@@ -381,3 +381,14 @@ def test_closed_posts_can_be_deleted(client, db, owner, venue, auth_headers, sta
 
     assert response.status_code == 204
     assert db.query(ActivityPost).count() == 0
+
+
+def test_overlap_message_names_the_other_post(client, owner, venue, auth_headers):
+    headers = auth_headers(owner)
+    first = create(client, headers, venue, start_time="19:00", end_time="21:00").json()
+
+    response = create(client, headers, venue, start_time="20:00", end_time="22:00")
+
+    message = response.json()["detail"]["message"]
+    assert f"post {first['id']}" in message
+    assert "19:00-21:00" in message

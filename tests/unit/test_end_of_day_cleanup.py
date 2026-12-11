@@ -1,6 +1,7 @@
 """End-of-day deletion (FR-09, FR-29, NFR-11, UC-14)."""
 
 import asyncio
+import sys
 from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from app.database.models import (
     Message,
     Report,
 )
+from app.moderation import service as moderation
 
 TODAY = date(2026, 12, 4)
 
@@ -116,6 +118,68 @@ def test_report_evidence_survives_the_run(db, make_user, make_venue):
     assert kept.details == "Evidence snapshot"
 
 
+def make_report(db, reporter, reported, created_at, evidence=None, status="PENDING"):
+    report = Report(
+        reporter_id=reporter.id,
+        reported_user_id=reported.id,
+        reason="SPAM",
+        evidence=evidence if evidence is not None else {"post": None, "messages": []},
+        status=status,
+        created_at=created_at,
+    )
+    db.add(report)
+    db.commit()
+    return report
+
+
+def test_end_of_day_run_keeps_the_evidence_of_a_fresh_report(db, make_user, make_venue):
+    """FR-09 / FR-29: the post is deleted at 23:59, the evidence stays."""
+    owner = make_user()
+    reporter = make_user(email="reporter@itu.edu.tr")
+    make_post(db, owner, make_venue(), TODAY)
+    now = datetime(2026, 12, 4, 20, 59, tzinfo=UTC)
+    make_report(db, reporter, owner, now - timedelta(hours=3))
+
+    cleanup.delete_expired_posts(db, TODAY)
+    assert cleanup.purge_report_evidence(db) == 0
+
+    assert db.query(ActivityPost).count() == 0
+    assert db.query(Report).one().evidence is not None
+
+
+def test_evidence_older_than_seven_days_is_deleted_but_the_report_stays(db, make_user):
+    owner = make_user()
+    reporter = make_user(email="reporter@itu.edu.tr")
+    now = datetime.now(UTC)
+    old = make_report(db, reporter, owner, now - timedelta(days=7, minutes=1))
+    fresh = make_report(db, reporter, owner, now - timedelta(days=6, hours=23))
+
+    assert moderation.purge_expired_evidence(db, now) == 1
+
+    db.expire_all()
+    assert db.get(Report, old.id).evidence is None
+    assert db.get(Report, fresh.id).evidence is not None
+    assert db.query(Report).count() == 2
+
+
+def test_evidence_purge_is_idempotent_and_ignores_old_reports_without_evidence(db, make_user):
+    owner = make_user()
+    reporter = make_user(email="reporter@itu.edu.tr")
+    now = datetime.now(UTC)
+    make_report(db, reporter, owner, now - timedelta(days=9))
+    report = Report(reporter_id=reporter.id, reported_user_id=owner.id, reason="SPAM", created_at=now - timedelta(days=9))
+    db.add(report)
+    db.commit()
+
+    assert moderation.purge_expired_evidence(db, now) == 1
+    assert moderation.purge_expired_evidence(db, now) == 0
+
+
+def test_a_failing_purge_does_not_stop_run_once(db, monkeypatch):
+    monkeypatch.setattr(cleanup, "purge_expired_evidence", lambda db: 1 / 0)
+    assert cleanup.purge_report_evidence(db) == 0
+
+
 def test_run_is_idempotent(db, make_user, make_venue):
     make_post(db, make_user(), make_venue(), TODAY)
     assert cleanup.delete_expired_posts(db, TODAY) == 1
@@ -188,3 +252,15 @@ def test_scheduler_catches_up_first_then_runs_at_2359(monkeypatch):
 
     assert runs == [date(2026, 12, 3), date(2026, 12, 4)]
     assert slept == [13 * 3600 + 59 * 60] * 2
+
+
+def test_run_once_still_deletes_posts_when_the_evidence_purge_fails(db, make_user, make_venue, monkeypatch):
+    make_post(db, make_user(), make_venue(), TODAY)
+    monkeypatch.setattr(cleanup, "purge_expired_evidence", lambda db: 1 / 0)
+    # run_once opens its own session; hand it the test session.
+    fake_session_module = SimpleNamespace(SessionLocal=lambda: db)
+    monkeypatch.setitem(sys.modules, "app.database.session", fake_session_module)
+    monkeypatch.setattr(db, "close", lambda: None)
+
+    assert cleanup.run_once(TODAY) == 1
+    assert db.query(ActivityPost).count() == 0

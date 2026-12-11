@@ -6,7 +6,7 @@ export type RootStackParamList = {
   Home: undefined;
   ActivityFeed: undefined;
   ActivityDetail: { activityId: string };
-  CreateActivity: undefined;
+  CreateActivity: { activityId?: string } | undefined;
   Requests: { tab?: "Incoming" | "Sent" } | undefined;
   Chat: { requestId: string };
   Report: { activityId?: string; memberId?: string } | undefined;

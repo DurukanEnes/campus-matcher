@@ -1,7 +1,7 @@
 """Attach chats to join requests and allow new requests after rejection.
 
 Revision ID: e1302a7d9c41
-Revises: 75287000ae49
+Revises: e8b4a7c93d51
 """
 
 import sqlalchemy as sa
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "e1302a7d9c41"
-down_revision = "75287000ae49"
+down_revision = "e8b4a7c93d51"
 branch_labels = None
 depends_on = None
 

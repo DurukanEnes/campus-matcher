@@ -53,6 +53,7 @@ def test_request_chat_migration_on_postgresql(monkeypatch):
                     "c41e9b2d7a10_add_auth_sessions.py",
                     "d3a9f61b2e47_add_suspension_end_and_reported_post.py",
                     "d52b8e14f6a3_add_message_client_id.py",
+                    "e8b4a7c93d51_add_report_evidence.py",
                 ):
                     _upgrade(connection, filename)
                 connection.execute(text("INSERT INTO users (id,email,password_hash,account_type,status) VALUES (1,'a@itu.edu.tr','x','STUDENT','ACTIVE'),(2,'b@itu.edu.tr','x','STUDENT','ACTIVE')"))
@@ -63,11 +64,16 @@ def test_request_chat_migration_on_postgresql(monkeypatch):
                 connection.execute(text("INSERT INTO matches (id,activity_id,join_request_id) VALUES (1,1,1)"))
                 connection.execute(text("INSERT INTO chats (id,match_id) VALUES (10,1)"))
                 connection.execute(text("INSERT INTO messages (id,chat_id,sender_id,content) VALUES (20,10,2,'existing message')"))
+                connection.execute(
+                    text("INSERT INTO reports (id,reporter_id,reported_user_id,reason,status,evidence) VALUES (50,1,2,'SPAM','PENDING',CAST(:evidence AS JSONB))"),
+                    {"evidence": '{"messages": [{"content": "saved evidence"}]}'},
+                )
 
                 _upgrade(connection, "e1302a7d9c41_request_chats.py")
 
                 assert connection.execute(text("SELECT join_request_id FROM chats WHERE id=10")).scalar_one() == 1
                 assert connection.execute(text("SELECT content FROM messages WHERE id=20")).scalar_one() == "existing message"
+                assert connection.execute(text("SELECT evidence FROM reports WHERE id=50")).scalar_one()["messages"][0]["content"] == "saved evidence"
                 assert connection.execute(text("SELECT m.content FROM chats c JOIN messages m ON m.chat_id=c.id WHERE c.join_request_id=2")).scalar_one() == "pending"
                 with Session(bind=connection, join_transaction_mode="create_savepoint") as session:
                     post, match = session.get(ActivityPost, 1), session.get(Match, 1)

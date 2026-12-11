@@ -10,6 +10,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
@@ -96,6 +97,16 @@ class Report(Base):
 
     details: Mapped[str | None] = mapped_column(
         Text,
+        nullable=True,
+    )
+
+    # Evidence copied when the report is submitted (FR-29, WBS-4.4): the reported
+    # post, the reported member's public profile, and the chat messages between
+    # the two members. It has no foreign keys, so it outlives the 23:59 deletion.
+    # It is set to NULL when the report is handled, and at the latest 7 days
+    # after created_at. NULL for reports made before this column existed.
+    evidence: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True),
         nullable=True,
     )
 

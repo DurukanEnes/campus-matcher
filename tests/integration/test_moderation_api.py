@@ -294,6 +294,153 @@ def test_invalid_reports_are_rejected(client, db, auth_headers, members, body):
     assert db.query(Report).count() == 0
 
 
+# --- Report evidence (FR-29, WBS-4.4) ---------------------------------------------------
+
+
+def evidence_of(client, auth_headers, admin, report_id):
+    response = client.get(f"/admin/reports/{report_id}", headers=auth_headers(admin))
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_report_saves_post_profile_and_messages_without_the_email(client, db, auth_headers, members, make_post):
+    zeynep, mert = members["zeynep"], members["mert"]
+    post = make_post(mert)
+    other_post = make_post(zeynep)
+    make_match(db, other_post, mert)  # a chat between the two members
+    created = report(client, auth_headers, zeynep, post_id=post.id).json()
+
+    saved = db.get(Report, created["id"]).evidence
+    assert saved["post"]["note"] == post.note
+    assert saved["reported_member_profile"]["user_id"] == mert.id
+    assert [m["content"] for m in saved["messages"]] == ["Hi!"]
+    assert "email" not in str(saved)
+
+    detail = evidence_of(client, auth_headers, members["admin"], created["id"])
+    assert detail["evidence"]["messages"][0]["sender_id"] == mert.id
+
+
+def test_member_report_without_a_chat_has_empty_messages_and_no_post(client, db, auth_headers, members):
+    created = report(client, auth_headers, members["zeynep"], reported_user_id=members["mert"].id).json()
+    saved = db.get(Report, created["id"]).evidence
+    assert saved["post"] is None
+    assert saved["messages"] == []
+
+
+@pytest.mark.parametrize("request_status", ["PENDING", "REJECTED", "CANCELLED"])
+def test_report_evidence_includes_request_chat_without_a_match(
+    client, db, auth_headers, members, make_post, request_status
+):
+    owner, requester, outsider = members["zeynep"], members["mert"], members["ali"]
+    post = make_post(owner)
+    request = make_request(db, post, requester, status=request_status)
+    chat = Chat(join_request_id=request.id)
+    unrelated_request = make_request(db, post, outsider)
+    unrelated_chat = Chat(join_request_id=unrelated_request.id)
+    db.add_all([chat, unrelated_chat])
+    db.flush()
+    db.add_all([
+        Message(chat_id=chat.id, sender_id=requester.id, content="Relevant message"),
+        Message(chat_id=unrelated_chat.id, sender_id=outsider.id, content="Private unrelated message"),
+    ])
+    db.commit()
+
+    response = report(client, auth_headers, owner, reported_user_id=requester.id)
+    assert response.status_code == 201
+    evidence = db.get(Report, response.json()["id"]).evidence
+    assert [message["content"] for message in evidence["messages"]] == ["Relevant message"]
+
+
+def test_evidence_outlives_the_end_of_day_deletion(client, db, auth_headers, members, make_post):
+    from app.activities import cleanup
+
+    zeynep, mert = members["zeynep"], members["mert"]
+    post = make_post(mert)
+    created = report(client, auth_headers, zeynep, post_id=post.id).json()
+
+    cleanup.delete_expired_posts(db, post.planned_date)
+    assert db.query(ActivityPost).count() == 0
+
+    detail = evidence_of(client, auth_headers, members["admin"], created["id"])
+    assert detail["post"]["note"] == post.note  # the admin still sees the post
+    assert detail["evidence"]["post"]["note"] == post.note
+
+
+def test_only_admins_read_evidence(client, auth_headers, members):
+    created = report(client, auth_headers, members["zeynep"], reported_user_id=members["mert"].id).json()
+    response = client.get(f"/admin/reports/{created['id']}", headers=auth_headers(members["mert"]))
+    assert response.status_code == 403
+    assert "evidence" not in client.post(
+        "/reports", json={"reason": "SPAM", "reported_user_id": members["ali"].id},
+        headers=auth_headers(members["zeynep"]),
+    ).json()
+
+
+@pytest.mark.parametrize("action", ["dismiss", "suspend"])
+def test_handling_a_report_deletes_its_evidence(client, db, auth_headers, members, action):
+    created = report(client, auth_headers, members["zeynep"], reported_user_id=members["mert"].id).json()
+    admin_headers = auth_headers(members["admin"])
+    if action == "dismiss":
+        response = client.post(f"/admin/reports/{created['id']}/dismiss", headers=admin_headers)
+    else:
+        response = client.post(
+            f"/admin/reports/{created['id']}/suspend", json={"duration": "1_DAY"}, headers=admin_headers
+        )
+    assert response.status_code == 200
+    assert response.json()["evidence"] is None
+    db.expire_all()
+    assert db.get(Report, created["id"]).evidence is None
+
+
+def test_admin_does_not_see_evidence_after_seven_days_even_before_the_job_ran(db, members):
+    zeynep, mert = members["zeynep"], members["mert"]
+    now = datetime.now(UTC)
+    created = moderation.create_report(
+        db, zeynep, moderation.ReportRequest(reported_user_id=mert.id, reason="SPAM"),
+        now=now - timedelta(days=7, minutes=1),
+    )
+    assert db.get(Report, created.id).evidence is not None  # the job has not run
+
+    assert moderation.report_detail(db, created.id, now).evidence is None
+    created.created_at = now - timedelta(days=6)
+    db.commit()
+    assert moderation.report_detail(db, created.id, now).evidence is not None
+
+
+def test_report_without_evidence_still_works(client, db, auth_headers, members):
+    """Reports made before the evidence column existed."""
+    old = Report(reporter_id=members["zeynep"].id, reported_user_id=members["mert"].id, reason="SPAM")
+    db.add(old)
+    db.commit()
+    detail = evidence_of(client, auth_headers, members["admin"], old.id)
+    assert detail["evidence"] is None
+    assert client.get("/admin/reports", headers=auth_headers(members["admin"])).status_code == 200
+
+
+def test_block_chat_deletion_and_rematch_do_not_change_the_saved_evidence(
+    client, db, auth_headers, members, make_post, sent
+):
+    """FR-29: the evidence is the copy made when the report was submitted."""
+    zeynep, mert = members["zeynep"], members["mert"]
+    make_match(db, make_post(zeynep), mert)
+    created = report(client, auth_headers, zeynep, reported_user_id=mert.id).json()
+    original = db.get(Report, created["id"]).evidence
+    assert [m["content"] for m in original["messages"]] == ["Hi!"]
+
+    # The first match and its chat are gone (the end-of-day deletion removes them the same way).
+    block(client, auth_headers, zeynep, mert)
+    assert db.query(Message).count() == 0
+    # The pair match again, chat a different conversation, and one of them blocks once more.
+    client.delete(f"/blocks/{mert.id}", headers=auth_headers(zeynep))
+    _, _, chat = make_match(db, make_post(zeynep), mert)
+    db.add(Message(chat_id=chat.id, sender_id=zeynep.id, content="New chat", created_at=datetime.now(UTC)))
+    db.commit()
+    block(client, auth_headers, mert, zeynep)
+
+    db.expire_all()
+    assert db.get(Report, created["id"]).evidence == original
+
+
 # --- Admin: reports (FR-22) --------------------------------------------------------------
 
 
@@ -349,14 +496,14 @@ def test_admin_sees_report_details_with_profile_and_earlier_reports(client, db, 
 
 
 def test_report_of_a_deleted_post_keeps_its_member(client, db, auth_headers, members, make_post):
-    """The post is deleted at the end of its day (FR-09); the snapshot is WBS-4.4."""
+    """The post is deleted at the end of its day (FR-09); the admin sees the saved copy (FR-29)."""
     zeynep, mert, admin = members["zeynep"], members["mert"], members["admin"]
     post = make_post(mert)
     created = report(client, auth_headers, zeynep, post_id=post.id).json()
     db.delete(post)
     db.commit()
     detail = client.get(f"/admin/reports/{created['id']}", headers=auth_headers(admin)).json()
-    assert detail["post"] is None
+    assert detail["post"]["note"] == post.note
     assert detail["reported_member"]["user_id"] == mert.id
 
 

@@ -101,9 +101,35 @@ class EarlierReportOut(BaseModel):
     created_at: datetime
 
 
+class EvidenceProfileOut(BaseModel):
+    """The part of the reported member's profile kept as evidence (no e-mail address)."""
+
+    user_id: int
+    display_name: str | None
+    faculty: str | None
+    department: str | None
+    interests: list[str]
+
+
+class EvidenceMessageOut(BaseModel):
+    sender_id: int
+    content: str
+    sent_at: datetime | None
+
+
+class ReportEvidenceOut(BaseModel):
+    """What the report saved when it was submitted (FR-29). Administrators only (NFR-04)."""
+
+    post: ReportedPostOut | None
+    reported_member_profile: EvidenceProfileOut
+    messages: list[EvidenceMessageOut]
+
+
 class ReportDetailOut(ReportOut):
     reported_member_profile: PublicProfileOut
     earlier_reports: list[EarlierReportOut]
+    # None for a handled report, a report older than 7 days, or one made before evidence was saved.
+    evidence: ReportEvidenceOut | None = None
 
 
 class SuspendRequest(BaseModel):
