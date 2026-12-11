@@ -82,6 +82,7 @@ export type JoinActivityErrorCode =
   | "SESSION_EXPIRED"
   | "INVALID_REQUEST"
   | "REQUEST_NOT_PENDING"
+  | "REQUESTER_NOT_ACTIVE"
   | "NETWORK"
   | "UNKNOWN";
 
@@ -96,6 +97,8 @@ export type JoinActivityService = {
   getFeed(query: FeedQuery): Promise<FeedPage>;
   getMember(memberId: number): Promise<MemberSummary>;
   getMyActivities(): Promise<OwnActivityBody[]>;
+  /** Ids of the members this member has blocked. */
+  getBlockedMemberIds(): Promise<number[]>;
   getIncomingRequests(activityId: number): Promise<IncomingJoinRequestBody[]>;
   /** The member's own requests with their current status, newest first. */
   getSentRequests(): Promise<JoinRequestBody[]>;
@@ -253,6 +256,7 @@ const errorCopy: Record<JoinActivityErrorCode, string> = {
   SESSION_EXPIRED: "Your session has ended. Sign in again.",
   INVALID_REQUEST: "Check your message and try again.",
   REQUEST_NOT_PENDING: "This request was already answered.",
+  REQUESTER_NOT_ACTIVE: "This member’s account is no longer active.",
   NETWORK: "Can’t reach CampusMatcher. Check your connection and try again.",
   UNKNOWN: "Something went wrong. Try again.",
 };
@@ -267,6 +271,7 @@ const codeByApiCode: Record<string, JoinActivityErrorCode> = {
   // Either member may have blocked the other, and a block is never revealed (FR-20).
   JOIN_REQUEST_NOT_ALLOWED: "not-found",
   REQUEST_NOT_PENDING: "REQUEST_NOT_PENDING",
+  REQUESTER_NOT_ACTIVE: "REQUESTER_NOT_ACTIVE",
 };
 
 export function joinActivityError(code: JoinActivityErrorCode): JoinActivityError {
@@ -318,6 +323,10 @@ export function createJoinActivityService(
     },
     getMyActivities() {
       return call(() => client.get<OwnActivityBody[]>("/activities/mine"));
+    },
+    async getBlockedMemberIds() {
+      const body = await call(() => client.get<{ user_id: number }[]>("/blocks"));
+      return body.map((member) => member.user_id);
     },
     getIncomingRequests(activityId) {
       return call(() => client.get<IncomingJoinRequestBody[]>(`/activities/${activityId}/requests`));

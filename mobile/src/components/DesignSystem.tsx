@@ -234,6 +234,7 @@ export function Field({
   keyboardType,
   secureTextEntry = false,
   error,
+  maxLength,
 }: {
   label: string;
   value: string;
@@ -243,6 +244,7 @@ export function Field({
   keyboardType?: "default" | "email-address" | "number-pad";
   secureTextEntry?: boolean;
   error?: string;
+  maxLength?: number;
 }) {
   return (
     <View style={styles.fieldGroup}>
@@ -252,6 +254,7 @@ export function Field({
         autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"}
         keyboardType={keyboardType ?? "default"}
         multiline={multiline}
+        maxLength={maxLength}
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={colors.muted}

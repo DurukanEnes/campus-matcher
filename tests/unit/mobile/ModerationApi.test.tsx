@@ -33,6 +33,10 @@ let mockParams: Record<string, string> | undefined;
 jest.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: mockNavigate, goBack: mockGoBack }),
   useRoute: () => ({ params: mockParams }),
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    const { useEffect } = jest.requireActual("react");
+    useEffect(effect, [effect]);
+  },
 }));
 
 const alertSpy = jest.spyOn(Alert, "alert");
@@ -153,6 +157,7 @@ function fakeBackend() {
       if (!person) throw joinActivityError("not-found");
       return { name: person.name, department: person.department };
     }),
+    getBlockedMemberIds: jest.fn(async () => []),
     getMyActivities: jest.fn(async () => []),
     getIncomingRequests: jest.fn(async () => []),
     getSentRequests: jest.fn(async () => []),

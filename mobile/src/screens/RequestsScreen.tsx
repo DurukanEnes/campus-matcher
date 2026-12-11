@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigation, useRoute } from "@react-navigation/native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
@@ -30,9 +30,13 @@ export default function RequestsScreen() {
   const load = tab === "Incoming" ? loadIncoming : loadSent;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  useEffect(() => {
-    load?.();
-  }, [load]);
+  // Loads when the screen opens, when the member comes back to it, and when a notification
+  // (new params) asks for a tab that is already open.
+  useFocusEffect(
+    useCallback(() => {
+      load?.();
+    }, [load, params]),
+  );
 
   const findActivity = (activityId: string) =>
     api ? api.activities[activityId] : activities.find((item) => item.id === activityId);

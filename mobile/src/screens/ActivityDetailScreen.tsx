@@ -131,6 +131,7 @@ export default function ActivityDetailScreen() {
               onChangeText={setMessage}
               placeholder="Say hello…"
               multiline
+              maxLength={1000}
             />
           </Card>
           <View style={styles.actions}>
