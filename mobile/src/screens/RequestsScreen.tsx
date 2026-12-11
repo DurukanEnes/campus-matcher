@@ -18,6 +18,11 @@ export default function RequestsScreen() {
   const { activities, requests, updateRequest, members, blockedIds } = usePrototypeData();
   const route = useRoute<RequestsRoute>();
   const [tab, setTab] = useState<RequestTab>(route.params?.tab ?? "Incoming");
+  // A notification can ask for a tab while this screen is already open.
+  const params = route.params;
+  useEffect(() => {
+    if (params?.tab) setTab(params.tab);
+  }, [params]);
   // WBS-5.3b: with the API, incoming requests come from the member's own posts.
   const api = useJoinActivityApi();
   const loadIncoming = api?.loadIncoming;

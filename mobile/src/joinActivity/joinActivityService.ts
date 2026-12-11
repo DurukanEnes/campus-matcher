@@ -264,7 +264,8 @@ const codeByApiCode: Record<string, JoinActivityErrorCode> = {
   ACTIVITY_NOT_OPEN: "closed",
   MATCH_CREATION_CONFLICT: "closed",
   REQUEST_ALREADY_EXISTS: "duplicate",
-  JOIN_REQUEST_NOT_ALLOWED: "blocked",
+  // Either member may have blocked the other, and a block is never revealed (FR-20).
+  JOIN_REQUEST_NOT_ALLOWED: "not-found",
   REQUEST_NOT_PENDING: "REQUEST_NOT_PENDING",
 };
 

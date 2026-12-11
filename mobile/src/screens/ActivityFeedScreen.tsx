@@ -26,6 +26,11 @@ const hourRanges: Record<Exclude<HourFilter, "Any time">, [number, number]> = {
 };
 const defaultFilters: FeedFilters = { category: "All", hour: "Any time", venue: "" };
 
+/** Search form of a name: ignores case and accents, so "inan" finds "İnan" and "kutuphane" finds "Kütüphane". */
+function searchable(text: string): string {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i").toLowerCase();
+}
+
 /** Start hour of a "HH:MM–HH:MM" time window. */
 export function startHour(time: string): number {
   return Number(time.split("–")[0]?.split(":")[0]);
@@ -41,7 +46,7 @@ export function filterFeed(
   filters: FeedFilters,
   hiddenHostIds: ReadonlySet<string> = new Set(),
 ): Activity[] {
-  const venue = filters.venue.trim().toLowerCase();
+  const venue = searchable(filters.venue.trim());
   return activities.filter((activity) => {
     if (activity.status !== "open" || activity.hostId === CURRENT_MEMBER_ID) return false;
     if (hiddenHostIds.has(activity.hostId)) return false;
@@ -51,7 +56,7 @@ export function filterFeed(
       const hour = startHour(activity.time);
       if (!(hour >= from && hour < to)) return false;
     }
-    return activity.venue.toLowerCase().includes(venue);
+    return searchable(activity.venue).includes(venue);
   });
 }
 

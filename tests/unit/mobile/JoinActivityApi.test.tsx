@@ -525,7 +525,7 @@ describe("API client", () => {
     expect(toJoinActivityError(httpError(409, "REQUEST_ALREADY_EXISTS")).code).toBe("duplicate");
     expect(toJoinActivityError(httpError(409, "ACTIVITY_NOT_OPEN")).code).toBe("closed");
     expect(toJoinActivityError(httpError(403, "CANNOT_REQUEST_OWN_ACTIVITY")).code).toBe("own-post");
-    expect(toJoinActivityError(httpError(403, "JOIN_REQUEST_NOT_ALLOWED")).code).toBe("blocked");
+    expect(toJoinActivityError(httpError(403, "JOIN_REQUEST_NOT_ALLOWED")).code).toBe("not-found");
     expect(toJoinActivityError(httpError(404, "ACTIVITY_NOT_FOUND")).code).toBe("not-found");
     expect(toJoinActivityError(httpError(401)).code).toBe("SESSION_EXPIRED");
     expect(toJoinActivityError(httpError(422)).code).toBe("INVALID_REQUEST");
