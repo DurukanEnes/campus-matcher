@@ -6,7 +6,7 @@ Other services check blocks with `is_blocked_between` or `blocked_pair_filter`.
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -27,10 +27,13 @@ from app.database.models import (
 from app.moderation.schemas import (
     BlockedMemberOut,
     EarlierReportOut,
+    EvidenceMessageOut,
+    EvidenceProfileOut,
     MemberSummary,
     ReportDetailOut,
     ReportedMemberOut,
     ReportedPostOut,
+    ReportEvidenceOut,
     ReportOut,
     ReportRequest,
     SuspensionOut,
@@ -42,6 +45,9 @@ from app.profiles.service import profile_view
 logger = logging.getLogger(__name__)
 
 OPEN_REPORT = ("PENDING", "REVIEWING")
+# Report evidence (FR-29) is deleted when the report is handled, and at the latest this
+# long after the report was submitted (NFR-12).
+EVIDENCE_RETENTION = timedelta(days=7)
 SUSPENSION_LENGTH = {"1_DAY": timedelta(days=1), "7_DAYS": timedelta(days=7), "PERMANENT": None}
 
 USER_NOT_FOUND = (404, "USER_NOT_FOUND", "This member was not found.")
@@ -57,6 +63,11 @@ NOT_SUSPENDED = (409, "NOT_SUSPENDED", "This account is not suspended.")
 
 def _now(now: datetime | None) -> datetime:
     return now or datetime.now(UTC)
+
+
+def _aware(moment: datetime) -> datetime:
+    """SQLite returns naive datetimes; the application stores UTC."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def _notify(db: Session, user_id: int, payload: NotificationPayload) -> None:
@@ -191,9 +202,52 @@ def blocked_members(db: Session, blocker: User) -> list[BlockedMemberOut]:
 # --- Reports (FR-21) --------------------------------------------------------------------
 
 
+def _messages_between(db: Session, first_id: int, second_id: int) -> list[EvidenceMessageOut]:
+    """Chat messages of the matches between two members, oldest first."""
+    rows = db.scalars(
+        select(Message)
+        .join(Chat, Chat.id == Message.chat_id)
+        .join(Match, Match.id == Chat.match_id)
+        .join(JoinRequest, JoinRequest.id == Match.join_request_id)
+        .join(ActivityPost, ActivityPost.id == Match.activity_id)
+        .where(
+            or_(
+                and_(JoinRequest.requester_id == first_id, ActivityPost.owner_id == second_id),
+                and_(JoinRequest.requester_id == second_id, ActivityPost.owner_id == first_id),
+            )
+        )
+        .order_by(Message.created_at, Message.id)
+    )
+    return [
+        EvidenceMessageOut(sender_id=m.sender_id, content=m.content, sent_at=m.created_at) for m in rows
+    ]
+
+
+def _build_evidence(
+    db: Session, reporter_id: int, reported: User, post_id: int | None
+) -> ReportEvidenceOut:
+    """FR-29: a self-contained copy of the reported post, the reported member's
+    public profile (no e-mail address), and the messages between the two members."""
+    profile = profile_view(reported)
+    return ReportEvidenceOut(
+        post=_post_out(db, post_id),
+        reported_member_profile=EvidenceProfileOut(
+            user_id=profile.user_id,
+            display_name=profile.display_name,
+            faculty=profile.faculty,
+            department=profile.department,
+            interests=profile.interests,
+        ),
+        messages=_messages_between(db, reporter_id, reported.id),
+    )
+
+
 def create_report(db: Session, reporter: User, body: ReportRequest, now: datetime | None = None) -> Report:
-    """The reported member is not told about the report. The evidence
-    snapshot (FR-29) is added by WBS-4.4."""
+    """The reported member is not told about the report. The evidence (FR-29)
+    is saved once, when the report is submitted, and never changed afterwards: it
+    is still there after the 23:59 deletion or a block, until the report is handled
+    or 7 days old. Limitation: a block deletes the chat (FR-20), so a member who
+    blocks first and reports later leaves no messages to save."""
     now = _now(now)
     reported_id = body.reported_user_id
     if body.post_id is not None:
@@ -205,8 +259,10 @@ def create_report(db: Session, reporter: User, body: ReportRequest, now: datetim
         reported_id = post.owner_id
     if reported_id == reporter.id:
         raise AuthError(*CANNOT_REPORT_SELF)
-    if db.get(User, reported_id) is None:
+    reported = db.get(User, reported_id)
+    if reported is None:
         raise AuthError(*USER_NOT_FOUND)
+    evidence = _build_evidence(db, reporter.id, reported, body.post_id)
 
     report = Report(
         reporter_id=reporter.id,
@@ -214,6 +270,7 @@ def create_report(db: Session, reporter: User, body: ReportRequest, now: datetim
         reported_post_id=body.post_id,
         reason=body.reason,
         details=body.details,
+        evidence=evidence.model_dump(mode="json"),
         status="PENDING",
         created_at=now,
     )
@@ -241,9 +298,33 @@ def _post_out(db: Session, post_id: int | None) -> ReportedPostOut | None:
     )
 
 
-def _report_out(db: Session, report: Report) -> dict:
+def _live_evidence(report: Report, now: datetime) -> ReportEvidenceOut | None:
+    """None once the report is handled or 7 days old, even if the 23:59 job has not
+    deleted the evidence yet (FR-29, NFR-12)."""
+    if report.evidence is None or report.status not in OPEN_REPORT:
+        return None
+    if now - _aware(report.created_at) >= EVIDENCE_RETENTION:
+        return None
+    return ReportEvidenceOut.model_validate(report.evidence)
+
+
+def purge_expired_evidence(db: Session, now: datetime | None = None) -> int:
+    """Deletes the evidence of reports submitted 7 days ago or earlier; the reports
+    stay. Run by the end-of-day job (UT-03). Returns how many were cleared."""
+    cutoff = _now(now) - EVIDENCE_RETENTION
+    result = db.execute(
+        update(Report)
+        .where(Report.evidence.is_not(None), Report.created_at <= cutoff)
+        .values(evidence=None)
+    )
+    db.commit()
+    return result.rowcount
+
+
+def _report_out(db: Session, report: Report, now: datetime) -> dict:
     reporter = db.get(User, report.reporter_id)
     reported = db.get(User, report.reported_user_id)
+    evidence = _live_evidence(report, now)
     earlier = db.scalar(
         select(func.count())
         .select_from(Report)
@@ -264,14 +345,15 @@ def _report_out(db: Session, report: Report) -> dict:
             status=reported.status,
             suspended_until=reported.suspended_until,
         ),
-        "post": _post_out(db, report.reported_post_id),
+        "post": _post_out(db, report.reported_post_id) or (evidence.post if evidence else None),
         "earlier_report_count": earlier,
     }
 
 
-def list_reports(db: Session, state: str = "open") -> list[ReportOut]:
+def list_reports(db: Session, state: str = "open", now: datetime | None = None) -> list[ReportOut]:
     """open: PENDING and REVIEWING, oldest first; handled: RESOLVED and
     DISMISSED, newest first; all: every report, newest first."""
+    now = _now(now)
     query = select(Report)
     if state == "open":
         query = query.where(Report.status.in_(OPEN_REPORT)).order_by(Report.created_at, Report.id)
@@ -279,7 +361,7 @@ def list_reports(db: Session, state: str = "open") -> list[ReportOut]:
         if state == "handled":
             query = query.where(Report.status.not_in(OPEN_REPORT))
         query = query.order_by(Report.created_at.desc(), Report.id.desc())
-    return [ReportOut(**_report_out(db, report)) for report in db.scalars(query)]
+    return [ReportOut(**_report_out(db, report, now)) for report in db.scalars(query)]
 
 
 def _get_report(db: Session, report_id: int) -> Report:
@@ -289,7 +371,8 @@ def _get_report(db: Session, report_id: int) -> Report:
     return report
 
 
-def report_detail(db: Session, report_id: int) -> ReportDetailOut:
+def report_detail(db: Session, report_id: int, now: datetime | None = None) -> ReportDetailOut:
+    now = _now(now)
     report = _get_report(db, report_id)
     reported = db.get(User, report.reported_user_id)
     earlier = db.scalars(
@@ -298,8 +381,9 @@ def report_detail(db: Session, report_id: int) -> ReportDetailOut:
         .order_by(Report.created_at.desc())
     )
     return ReportDetailOut(
-        **_report_out(db, report),
+        **_report_out(db, report, now),
         reported_member_profile=profile_view(reported),
+        evidence=_live_evidence(report, now),
         earlier_reports=[
             EarlierReportOut(id=r.id, reason=r.reason, status=r.status, created_at=r.created_at)
             for r in earlier
@@ -313,6 +397,7 @@ def _close_report(db: Session, admin: User, report: Report, status: str, now: da
     report.status = status
     report.reviewed_by_admin_id = admin.id
     report.reviewed_at = now
+    report.evidence = None  # FR-29: the evidence is deleted when the report is handled
 
 
 def dismiss_report(db: Session, admin: User, report_id: int, now: datetime | None = None) -> ReportDetailOut:

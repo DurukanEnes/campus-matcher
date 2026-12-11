@@ -94,7 +94,13 @@ def _check_no_overlap(
     )
     for other in others:
         if other.id != ignore_id and windows_overlap(start, end, other.start_time, other.end_time):
-            raise ActivityError(*OVERLAPPING_POST)
+            status_code, code, _ = OVERLAPPING_POST
+            raise ActivityError(
+                status_code,
+                code,
+                f"You already have an open post in this time window: post {other.id}, "
+                f"{other.start_time:%H:%M}-{other.end_time:%H:%M}. Change the time or edit that post.",
+            )
 
 
 def _resolve_category_and_venue(db: Session, category_name: str, venue_id: int) -> tuple[Category, Venue]:

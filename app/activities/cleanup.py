@@ -2,7 +2,9 @@
 
 Every day at 23:59 Istanbul time the posts planned for that day are deleted;
 the database cascade removes their join requests, matches, chats, and messages.
-Report evidence lives in `reports` without a link to a post, so it is not touched.
+Report evidence (FR-29) is a copy kept in `reports.evidence` without a link to a post, so
+the deletion does not touch it; the same run clears the evidence of reports submitted 7
+days ago or earlier.
 
 The run is stateless: it deletes every post planned on or before a given day, so
 a run that was missed while the server was down is made up at the next start.
@@ -19,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.activities.service import ISTANBUL, now_local
 from app.chat.manager import chat_manager
 from app.database.models import ActivityPost, Chat, Match
+from app.moderation.service import purge_expired_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +73,18 @@ def delete_expired_posts(db: Session, through: date) -> int:
     return deleted
 
 
+def purge_report_evidence(db: Session) -> int:
+    """Clears report evidence older than 7 days (NFR-12); never raises."""
+    try:
+        cleared = purge_expired_evidence(db)
+        logger.info("Report evidence retention: %s cleared", cleared)
+        return cleared
+    except Exception:
+        db.rollback()
+        logger.exception("Report evidence retention failed")
+        return 0
+
+
 def next_run_at(now: datetime) -> datetime:
     now = now.astimezone(ISTANBUL)
     target = now.replace(hour=RUN_HOUR, minute=RUN_MINUTE, second=0, microsecond=0)
@@ -90,7 +105,9 @@ def run_once(through: date) -> int:
 
         db = SessionLocal()
         try:
-            return delete_expired_posts(db, through)
+            deleted = delete_expired_posts(db, through)
+            purge_report_evidence(db)
+            return deleted
         finally:
             db.close()
     except Exception:
