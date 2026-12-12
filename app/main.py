@@ -5,6 +5,7 @@ from fastapi import FastAPI
 
 from app.activities import cleanup
 from app.activities.router import router as activity_crud_router
+from app.auth.rate_limit import RateLimitMiddleware
 from app.auth.router import router as auth_router
 from app.chat.router import router as chat_router
 from app.moderation.router import admin_router as moderation_admin_router
@@ -29,6 +30,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="CampusMatcher API", lifespan=lifespan)
+# NFR-15: over 100 requests a minute per member or IP address answer 429 (WBS-2.4).
+app.add_middleware(RateLimitMiddleware)
 app.include_router(auth_router)
 app.include_router(activity_crud_router)
 app.include_router(notifications_router)

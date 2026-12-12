@@ -15,7 +15,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.auth import mailer
+from app.auth import mailer, rate_limit
 from app.auth import service as auth_service
 from app.auth.passwords import hash_password
 from app.database.dependencies import get_db
@@ -27,6 +27,7 @@ from app.database.models import (
     Chat,
     EmailVerification,
     JoinRequest,
+    LoginFailure,
     Match,
     Message,
     PushToken,
@@ -43,6 +44,7 @@ TEST_TABLES = [
     PushToken,
     AuthSession,
     EmailVerification,
+    LoginFailure,
     Category,
     Venue,
     ActivityPost,
@@ -72,6 +74,14 @@ def _sqlite_metadata() -> MetaData:
     return metadata
 
 DEFAULT_PASSWORD = "campus123"
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limit():
+    """The request limit counts in memory per process; every test starts at zero."""
+    rate_limit.limiter.reset()
+    yield
+    rate_limit.limiter.reset()
 
 
 @pytest.fixture

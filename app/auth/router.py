@@ -1,10 +1,12 @@
 from fastapi import APIRouter, HTTPException, Response
 
-from app.auth import registration, service
+from app.auth import password_reset, registration, service
 from app.auth.dependencies import CurrentUser, auth_exception
 from app.auth.schemas import (
     ErrorResponse,
     LoginRequest,
+    PasswordResetConfirm,
+    PasswordResetRequest,
     RefreshRequest,
     RegisterRequest,
     RegisterResponse,
@@ -29,11 +31,13 @@ def _token_response(issued: service.IssuedTokens) -> TokenResponse:
 
 
 def _registration_exception(exc: service.AuthError) -> HTTPException:
-    if isinstance(exc, registration.CodeRateLimited):
+    """The error body; a 429 (code limit, login lock) also gets Retry-After."""
+    retry_after = getattr(exc, "retry_after_seconds", None)
+    if retry_after is not None:
         return HTTPException(
             status_code=exc.status_code,
             detail={"code": exc.code, "message": exc.message},
-            headers={"Retry-After": str(exc.retry_after_seconds)},
+            headers={"Retry-After": str(retry_after)},
         )
     return auth_exception(exc.status_code, exc.code, exc.message)
 
@@ -84,13 +88,49 @@ def resend_code(body: ResendCodeRequest, db: DbSession) -> Response:
     return Response(status_code=204)
 
 
-@router.post("/login", response_model=TokenResponse, responses=_errors)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    responses={code: {"model": ErrorResponse} for code in (401, 403, 429)},
+)
 def login(body: LoginRequest, db: DbSession) -> TokenResponse:
-    """FR-03. 401 INVALID_CREDENTIALS, 403 EMAIL_NOT_VERIFIED or ACCOUNT_SUSPENDED."""
+    """FR-03. 401 INVALID_CREDENTIALS, 403 EMAIL_NOT_VERIFIED or ACCOUNT_SUSPENDED,
+    429 LOGIN_LOCKED with Retry-After after 5 failed logins in 15 minutes (NFR-15)."""
     try:
         return _token_response(service.login(db, body.email, body.password))
     except service.AuthError as exc:
-        raise auth_exception(exc.status_code, exc.code, exc.message) from exc
+        raise _registration_exception(exc) from exc
+
+
+@router.post(
+    "/password-reset/request",
+    status_code=204,
+    responses={code: {"model": ErrorResponse} for code in (429, 503)},
+)
+def request_password_reset(body: PasswordResetRequest, db: DbSession) -> Response:
+    """FR-24. E-mails a 6-digit code to an active account. 204 also for unknown,
+    unverified, or suspended addresses (nothing is sent).
+    429 CODE_RATE_LIMITED with Retry-After, 503 EMAIL_UNAVAILABLE."""
+    try:
+        password_reset.request_reset(db, body.email)
+    except service.AuthError as exc:
+        raise _registration_exception(exc) from exc
+    return Response(status_code=204)
+
+
+@router.post(
+    "/password-reset/confirm",
+    status_code=204,
+    responses={400: {"model": ErrorResponse}},
+)
+def confirm_password_reset(body: PasswordResetConfirm, db: DbSession) -> Response:
+    """FR-24. Sets the new password, ends every session, and lifts the login lock.
+    400 WEAK_PASSWORD, INVALID_CODE, CODE_EXPIRED, or TOO_MANY_ATTEMPTS."""
+    try:
+        password_reset.confirm_reset(db, body.email, body.code, body.new_password)
+    except service.AuthError as exc:
+        raise _registration_exception(exc) from exc
+    return Response(status_code=204)
 
 
 @router.post("/refresh", response_model=TokenResponse, responses=_errors)

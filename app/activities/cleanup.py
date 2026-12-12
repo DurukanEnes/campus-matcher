@@ -19,6 +19,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.activities.service import ISTANBUL, now_local
+from app.auth.service import delete_old_security_records
 from app.chat.manager import chat_manager
 from app.database.models import ActivityPost, Chat, JoinRequest
 from app.moderation.service import purge_expired_evidence
@@ -85,6 +86,18 @@ def purge_report_evidence(db: Session) -> int:
         return 0
 
 
+def purge_security_records(db: Session) -> int:
+    """Deletes old login failures, codes, and sessions (WBS-2.4); never raises."""
+    try:
+        deleted = delete_old_security_records(db)
+        logger.info("Security record retention: %s rows deleted", deleted)
+        return deleted
+    except Exception:
+        db.rollback()
+        logger.exception("Security record retention failed")
+        return 0
+
+
 def next_run_at(now: datetime) -> datetime:
     now = now.astimezone(ISTANBUL)
     target = now.replace(hour=RUN_HOUR, minute=RUN_MINUTE, second=0, microsecond=0)
@@ -107,6 +120,7 @@ def run_once(through: date) -> int:
         try:
             deleted = delete_expired_posts(db, through)
             purge_report_evidence(db)
+            purge_security_records(db)
             return deleted
         finally:
             db.close()
