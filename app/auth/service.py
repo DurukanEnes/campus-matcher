@@ -1,14 +1,19 @@
 """Login, session, and token logic (WBS-2.2). FastAPI-free, so other
-services (WBS-2.4 password reset, WBS-8.1 suspension) can call it directly."""
+services (WBS-2.4 password reset, WBS-8.1 suspension) can call it directly.
+
+Login lock (WBS-2.4, NFR-15): after 5 failed logins for an address within 15
+minutes, login answers 429 LOGIN_LOCKED until the oldest of those failures is
+15 minutes old, even with the right password. A successful login clears them.
+"""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.auth import config, passwords, tokens
-from app.database.models import AuthSession, User
+from app.database.models import AuthSession, EmailVerification, LoginFailure, User
 
 ACTIVE = "ACTIVE"
 PENDING = "PENDING"
@@ -28,6 +33,20 @@ EMAIL_NOT_VERIFIED = (403, "EMAIL_NOT_VERIFIED", "Verify your e-mail address fir
 ACCOUNT_SUSPENDED = (403, "ACCOUNT_SUSPENDED", "This account is suspended.")
 INVALID_REFRESH_TOKEN = (401, "INVALID_REFRESH_TOKEN", "Sign in again.")
 SESSION_REVOKED = (401, "SESSION_REVOKED", "This session has ended. Sign in again.")
+LOGIN_LOCKED = (
+    429,
+    "LOGIN_LOCKED",
+    "Too many failed logins. Wait 15 minutes or reset your password.",
+)
+
+MAX_FAILED_LOGINS = 5
+LOGIN_LOCK_WINDOW = timedelta(minutes=15)
+
+
+class LoginLocked(AuthError):
+    def __init__(self, retry_after: timedelta):
+        super().__init__(*LOGIN_LOCKED)
+        self.retry_after_seconds = max(1, int(retry_after.total_seconds() + 0.999))
 
 
 @dataclass(frozen=True)
@@ -81,17 +100,42 @@ def _issue(db: Session, auth_session: AuthSession, user: User, now: datetime) ->
     return IssuedTokens(access_token=access_token, refresh_token=refresh_token, user=user)
 
 
+def _check_login_lock(db: Session, email: str, now: datetime) -> None:
+    recent = db.scalars(
+        select(LoginFailure.created_at)
+        .where(LoginFailure.email == email, LoginFailure.created_at > now - LOGIN_LOCK_WINDOW)
+        .order_by(LoginFailure.created_at.desc())
+        .limit(MAX_FAILED_LOGINS)
+    ).all()
+    if len(recent) >= MAX_FAILED_LOGINS:
+        raise LoginLocked(_aware(recent[-1]) + LOGIN_LOCK_WINDOW - now)
+
+
+def _record_failed_login(db: Session, email: str, now: datetime) -> None:
+    db.add(LoginFailure(email=email, created_at=now))
+    db.commit()
+
+
+def clear_failed_logins(db: Session, email: str) -> None:
+    """Ends a login lock (successful login, password reset). The caller commits."""
+    db.execute(delete(LoginFailure).where(LoginFailure.email == normalize_email(email)))
+
+
 def login(db: Session, email: str, password: str, now: datetime | None = None) -> IssuedTokens:
     now = _now(now)
-    user = db.scalars(
-        select(User).where(func.lower(User.email) == normalize_email(email))
-    ).one_or_none()
+    email = normalize_email(email)
+    _check_login_lock(db, email, now)
+    user = db.scalars(select(User).where(func.lower(User.email) == email)).one_or_none()
 
     if user is None:
         passwords.burn_password_check(password)
+        _record_failed_login(db, email, now)
         raise AuthError(*INVALID_CREDENTIALS)
     if not passwords.verify_password(password, user.password_hash):
+        _record_failed_login(db, email, now)
         raise AuthError(*INVALID_CREDENTIALS)
+    clear_failed_logins(db, email)
+    db.commit()
     # The status is checked (in start_session) only after the password, so a
     # wrong password reveals nothing about the account.
     return start_session(db, user, now)
@@ -145,6 +189,29 @@ def logout(db: Session, refresh_token: str, now: datetime | None = None) -> None
     if auth_session is not None:
         auth_session.revoked_at = now
         db.commit()
+
+
+# Old rows are kept for a day: longer than every window that reads them
+# (code limits: 1 hour, login lock: 15 minutes).
+SECURITY_RECORD_RETENTION = timedelta(days=1)
+
+
+def delete_old_security_records(db: Session, now: datetime | None = None) -> int:
+    """Run by the end-of-day job: deletes login failures and codes older than a
+    day, and sessions that expired or were revoked more than a day ago.
+    Commits; returns the number of rows deleted."""
+    cutoff = _now(now) - SECURITY_RECORD_RETENTION
+    deleted = 0
+    for statement in (
+        delete(LoginFailure).where(LoginFailure.created_at < cutoff),
+        delete(EmailVerification).where(EmailVerification.created_at < cutoff),
+        delete(AuthSession).where(
+            (AuthSession.expires_at < cutoff) | (AuthSession.revoked_at < cutoff)
+        ),
+    ):
+        deleted += db.execute(statement).rowcount
+    db.commit()
+    return deleted
 
 
 def revoke_all_sessions(db: Session, user_id: int, now: datetime | None = None) -> int:

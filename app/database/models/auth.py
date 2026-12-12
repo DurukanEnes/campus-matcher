@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -57,3 +57,33 @@ class AuthSession(Base):
     )
 
     user: Mapped["User"] = relationship()
+
+
+class LoginFailure(Base):
+    """One failed login for an address (WBS-2.4, NFR-15).
+
+    Kept per address, not per account, so unknown addresses are locked the same
+    way and the lock reveals nothing. Rows older than a day are deleted by the
+    end-of-day run.
+    """
+
+    __tablename__ = "login_failures"
+
+    __table_args__ = (Index("ix_login_failures_email_created_at", "email", "created_at"),)
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+        autoincrement=True,
+    )
+
+    email: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
