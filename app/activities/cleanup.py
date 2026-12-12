@@ -73,10 +73,12 @@ def delete_expired_posts(db: Session, through: date) -> int:
     return deleted
 
 
-def purge_report_evidence(db: Session) -> int:
-    """Clears report evidence older than 7 days (NFR-12); never raises."""
+def purge_report_evidence(db: Session, now: datetime | None = None) -> int:
+    """Clears report evidence older than 7 days (NFR-12); never raises.
+
+    `now` is for tests; production leaves it None and the real clock is used."""
     try:
-        cleared = purge_expired_evidence(db)
+        cleared = purge_expired_evidence(db, now)
         logger.info("Report evidence retention: %s cleared", cleared)
         return cleared
     except Exception:

@@ -48,6 +48,7 @@ def test_access_token_expires_after_15_minutes():
 
 
 def _claims(**overrides):
+    # Built when the test runs, not at collection: exp is only 5 minutes ahead.
     now = datetime.now(UTC)
     payload = {
         "iss": config.JWT_ISSUER,
@@ -62,23 +63,27 @@ def _claims(**overrides):
     return {k: v for k, v in payload.items() if v is not None}
 
 
+def _signed(**overrides):
+    return jwt.encode(_claims(**overrides), config.jwt_secret())
+
+
 @pytest.mark.parametrize(
-    "token",
+    "make_token",
     [
-        pytest.param("not-a-jwt", id="garbage"),
-        pytest.param(jwt.encode(_claims(), "another-secret-" + "y" * 32), id="wrong-secret"),
-        pytest.param(jwt.encode(_claims(), None, algorithm="none"), id="alg-none"),
+        pytest.param(lambda: "not-a-jwt", id="garbage"),
         pytest.param(
-            jwt.encode(_claims(type="refresh"), config.jwt_secret()), id="wrong-type"
+            lambda: jwt.encode(_claims(), "another-secret-" + "y" * 32), id="wrong-secret"
         ),
-        pytest.param(jwt.encode(_claims(iss="someone-else"), config.jwt_secret()), id="issuer"),
-        pytest.param(jwt.encode(_claims(sid=None), config.jwt_secret()), id="no-session"),
-        pytest.param(jwt.encode(_claims(sub="abc"), config.jwt_secret()), id="bad-subject"),
+        pytest.param(lambda: jwt.encode(_claims(), None, algorithm="none"), id="alg-none"),
+        pytest.param(lambda: _signed(type="refresh"), id="wrong-type"),
+        pytest.param(lambda: _signed(iss="someone-else"), id="issuer"),
+        pytest.param(lambda: _signed(sid=None), id="no-session"),
+        pytest.param(lambda: _signed(sub="abc"), id="bad-subject"),
     ],
 )
-def test_invalid_access_tokens_are_rejected(token):
+def test_invalid_access_tokens_are_rejected(make_token):
     with pytest.raises(tokens.TokenError) as exc:
-        tokens.decode_access_token(token)
+        tokens.decode_access_token(make_token())
     assert exc.value.code == "INVALID_TOKEN"
 
 

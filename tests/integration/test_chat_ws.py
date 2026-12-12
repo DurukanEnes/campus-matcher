@@ -15,6 +15,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app import main
 from app.activities import cleanup
+from app.activities.service import now_local
 from app.chat import access, router
 from app.chat.schemas import (
     CLOSE_ACTIVITY_ENDED,
@@ -457,7 +458,7 @@ def _open_post(db, make_user, make_venue):
         owner_id=owner.id,
         category_id=venue.category_id,
         venue_id=venue.id,
-        planned_date=date.today(),
+        planned_date=now_local().date(),
         start_time=clock_time(10, 0),
         end_time=clock_time(11, 0),
         status="OPEN",
