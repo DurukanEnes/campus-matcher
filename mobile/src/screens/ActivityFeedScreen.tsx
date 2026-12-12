@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigation } from "@react-navigation/native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import ActivityCard from "../components/ActivityCard";
@@ -8,6 +8,7 @@ import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { feedQuery } from "../joinActivity/joinActivityService";
 import { CURRENT_MEMBER_ID, getHiddenMemberIds, usePrototypeData } from "../prototype/PrototypeData";
 import type { Activity, ActivityCategory } from "../prototype/PrototypeData";
+import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, spacing, typography } from "../theme/tokens";
 
@@ -73,9 +74,12 @@ export default function ActivityFeedScreen() {
     () => feedQuery({ category: filters.category, hour: filters.hour === "Any time" ? null : hourRanges[filters.hour] }),
     [filters.category, filters.hour],
   );
-  useEffect(() => {
-    loadFeed?.(query);
-  }, [loadFeed, query]);
+  // Also when the member comes back to the feed, so new and closed posts are up to date.
+  useFocusEffect(
+    useCallback(() => {
+      loadFeed?.(query);
+    }, [loadFeed, query]),
+  );
   const visibleActivities = useMemo(
     () =>
       api
@@ -86,10 +90,18 @@ export default function ActivityFeedScreen() {
   const feed = api?.feed;
   const firstLoad = feed !== undefined && feed.items.length === 0 && (feed.status === "loading" || feed.status === "idle");
   const loadFailed = feed !== undefined && feed.items.length === 0 && feed.status === "error";
+  // The venue search runs on the loaded posts, so keep loading pages until one matches.
+  const searching =
+    feed !== undefined && filters.venue.trim() !== "" && visibleActivities.length === 0 && feed.hasMore && feed.error === null;
+  const loadMoreFeed = api?.loadMoreFeed;
+  const loadNextPage = searching && feed.status === "ready" && !feed.loadingMore;
+  useEffect(() => {
+    if (loadNextPage) loadMoreFeed?.();
+  }, [loadMoreFeed, loadNextPage]);
   const hasFilters = filters.category !== "All" || filters.hour !== "Any time" || filters.venue.trim() !== "";
 
   return (
-    <Page activeTab="ActivityFeed" onTabSelect={(tab) => navigation.navigate(tab)}>
+    <Page activeTab="ActivityFeed" onTabSelect={(tab) => openTab(navigation, tab)}>
       <PageHeader title="Find your people" subtitle="Open plans around campus" />
       <View style={styles.searchBox}>
         <Text style={styles.searchIcon}>⌕</Text>
@@ -128,7 +140,7 @@ export default function ActivityFeedScreen() {
           </View>
         }
       />
-      {firstLoad ? (
+      {firstLoad || searching ? (
         <View style={styles.empty}>
           <ActivityIndicator color={colors.primary} />
           <Text style={styles.emptyCopy}>Loading open plans…</Text>
@@ -158,12 +170,12 @@ export default function ActivityFeedScreen() {
         </View>
       )}
       {feed && feed.items.length > 0 && feed.error ? <Text style={styles.feedError}>{feed.error}</Text> : null}
-      {feed?.hasMore ? (
+      {feed?.hasMore && !searching ? (
         <View style={styles.more}>
           <Button
             label={feed.loadingMore ? "Loading…" : "Show more plans"}
             variant="secondary"
-            disabled={feed.loadingMore}
+            disabled={feed.loadingMore || feed.status === "loading"}
             onPress={() => api?.loadMoreFeed()}
           />
         </View>

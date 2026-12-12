@@ -40,7 +40,7 @@ test("a library activity for today appears in the member's own posts on Home", a
   await renderCreate();
   await fillPost({ venue: "Mustafa İnan Library", start: "19:00", end: "23:00" });
 
-  expect(mockNavigate).toHaveBeenCalledWith("Home");
+  expect(mockNavigate).toHaveBeenCalledWith("Home", undefined, { pop: true });
   expect(screen.getByLabelText("Library at Mustafa İnan Library, Today 19:00–23:00")).toBeTruthy();
 });
 
@@ -50,7 +50,7 @@ test("a post for a later day keeps the date label and the note", async () => {
   await fireEvent.changeText(screen.getByLabelText("A note for your campus buddy"), "Lunch after the lab");
   await fillPost({ venue: "Central Cafeteria", date: "Sun 29 Nov", start: "12:00", end: "13:00" });
 
-  expect(mockNavigate).toHaveBeenCalledWith("Home");
+  expect(mockNavigate).toHaveBeenCalledWith("Home", undefined, { pop: true });
   expect(screen.getByLabelText("Cafeteria at Central Cafeteria, Sun 29 Nov 12:00–13:00")).toBeTruthy();
 });
 

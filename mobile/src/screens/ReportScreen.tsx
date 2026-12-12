@@ -87,6 +87,7 @@ function DemoReportScreen() {
           onChangeText={setDetails}
           placeholder="Optional. Share only the details needed to review this report."
           multiline
+          maxLength={1000}
         />
       </View>
       <View style={styles.privacy}>
@@ -187,6 +188,7 @@ function ApiReportScreen({ api }: { api: ModerationApi }) {
           onChangeText={setDetails}
           placeholder="Optional. Share only the details needed to review this report."
           multiline
+          maxLength={1000}
         />
       </View>
       <View style={styles.privacy}>

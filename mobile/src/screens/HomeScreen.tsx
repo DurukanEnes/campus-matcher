@@ -14,6 +14,7 @@ import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { fromOwnActivity, initialsOf } from "../joinActivity/joinActivityService";
 import { usePrototypeData, type Activity } from "../prototype/PrototypeData";
 import { colors, radii, spacing, typography } from "../theme/tokens";
+import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
@@ -91,7 +92,7 @@ export default function HomeScreen({ now = () => new Date(), activityService = d
   return (
     <Page
       activeTab="Home"
-      onTabSelect={(tab) => navigation.navigate(tab)}
+      onTabSelect={(tab) => openTab(navigation, tab)}
     >
       <View style={styles.topBar}>
         <View style={styles.brand}>

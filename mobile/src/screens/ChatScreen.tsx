@@ -7,6 +7,7 @@ import { useChat } from "../chat/ChatContext";
 import { chatState, firstMessage, formatClock, validateMessage } from "../chat/chatRules";
 import { Avatar, Button, Page, PageHeader, Tag } from "../components/DesignSystem";
 import { usePrototypeData, type RequestStatus } from "../prototype/PrototypeData";
+import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 
@@ -40,7 +41,7 @@ export default function ChatScreen({ now = () => new Date() }: { now?: () => Dat
           <Text style={styles.endedGlyph}>☾</Text>
           <Text style={styles.endedTitle}>This activity has ended</Text>
           <Text style={styles.endedCopy}>Activities, requests, and chats are deleted at 23:59 on the planned day.</Text>
-          <Button label="Back to Home" variant="secondary" onPress={() => navigation.navigate("Home")} />
+          <Button label="Back to Home" variant="secondary" onPress={() => openTab(navigation, "Home")} />
         </View>
       </Page>
     );

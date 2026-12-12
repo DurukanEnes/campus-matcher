@@ -25,6 +25,7 @@ import { Button, Card, Chip, Field, Page, PageHeader, SectionTitle } from "../co
 import { toCategory } from "../joinActivity/joinActivityService";
 import type { ActivityCategory } from "../prototype/PrototypeData";
 import { usePrototypeData } from "../prototype/PrototypeData";
+import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, spacing, typography } from "../theme/tokens";
 
@@ -141,7 +142,7 @@ export default function CreateActivityScreen({
   const windowChanged =
     !original || date !== original.planned_date || !sameTime(start, original.start_time) || !sameTime(end, original.end_time);
 
-  const finish = () => navigation.navigate("Home");
+  const finish = () => openTab(navigation, "Home");
 
   const send = async (request: () => Promise<unknown>) => {
     setSaving(true);

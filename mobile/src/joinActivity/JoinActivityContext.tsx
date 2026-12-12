@@ -81,9 +81,12 @@ export function JoinActivityProvider({
   const members = useRef(new Map<number, MemberSummary>());
   const feedQuery = useRef<FeedQuery>({});
   const nextCursor = useRef<string | null>(null);
+  const feedPages = useRef(0);
   const feedLoad = useRef(0);
   const inboxLoad = useRef(0);
   const sentLoad = useRef(0);
+  // Members blocked since the last unblock; the block list of the API adds the earlier ones.
+  const hiddenMembers = useRef(new Set<string>());
   const activitiesRef = useRef(activities);
   activitiesRef.current = activities;
   const nowRef = useRef(now);
@@ -120,14 +123,26 @@ export function JoinActivityProvider({
   const loadFeed = useCallback(
     (query: FeedQuery) => {
       const load = ++feedLoad.current;
+      // Reloading the same feed, e.g. when coming back to it, keeps every page that was open.
+      const pages = JSON.stringify(query) === JSON.stringify(feedQuery.current) ? feedPages.current : 1;
       feedQuery.current = query;
       setFeed((current) => ({ ...current, status: "loading", error: null, loadingMore: false }));
-      service
-        .getFeed(query)
-        .then(async (page) => {
-          const items = await withHosts(page.items);
+      const loadPages = async () => {
+        let page = await service.getFeed(query);
+        const items = [...page.items];
+        let count = 1;
+        while (count < pages && page.hasMore && page.nextCursor && load === feedLoad.current) {
+          page = await service.getFeed({ ...query, cursor: page.nextCursor });
+          items.push(...page.items);
+          count++;
+        }
+        return { page, count, items: await withHosts(items) };
+      };
+      loadPages()
+        .then(({ page, count, items }) => {
           if (load !== feedLoad.current) return;
           nextCursor.current = page.nextCursor;
+          feedPages.current = count;
           remember(items);
           // A post that is back in the feed is open again, e.g. after its match was cancelled.
           setOutcomes((current) => without(current, (id, outcome) => outcome === "closed" && items.some((item) => item.id === id)));
@@ -152,6 +167,7 @@ export function JoinActivityProvider({
         const items = await withHosts(page.items);
         if (load !== feedLoad.current) return;
         nextCursor.current = page.nextCursor;
+        feedPages.current++;
         remember(items);
         setFeed((current) => {
           const known = new Set(current.items.map((item) => item.id));
@@ -218,11 +234,29 @@ export function JoinActivityProvider({
   const loadIncoming = useCallback(() => {
     const load = ++inboxLoad.current;
     setIncoming((current) => ({ ...current, status: "loading", error: null }));
+    // Without the block list the inbox still opens; blocks of this session are known anyway.
+    const blockedIds = service.getBlockedMemberIds().catch(() => []);
     loadOwnActivities()
-      .then((own) => Promise.all(own.map((activity) => service.getIncomingRequests(Number(activity.id)))))
-      .then((lists) => {
+      .then((own) =>
+        Promise.all(
+          own.map((activity) =>
+            service.getIncomingRequests(Number(activity.id)).catch((error: unknown) => {
+              // A post removed meanwhile has no requests; it must not empty the whole inbox.
+              if (toJoinActivityError(error).code === "not-found") return [];
+              throw error;
+            }),
+          ),
+        ),
+      )
+      .then(async (lists) => {
+        const blocked = new Set((await blockedIds).map(String));
         if (load !== inboxLoad.current) return;
-        setIncoming({ requests: lists.flat().map(fromIncomingRequest), status: "ready", error: null });
+        // FR-20: requests from blocked members stay hidden; the API still lists their old ones.
+        const requests = lists
+          .flat()
+          .map(fromIncomingRequest)
+          .filter((request) => !blocked.has(request.requesterId) && !hiddenMembers.current.has(request.requesterId));
+        setIncoming({ requests, status: "ready", error: null });
       })
       .catch((error: unknown) => {
         if (load !== inboxLoad.current) return;
@@ -269,6 +303,7 @@ export function JoinActivityProvider({
   );
 
   const hideMember = useCallback((memberId: string) => {
+    hiddenMembers.current.add(memberId);
     setFeed((current) => ({ ...current, items: current.items.filter((item) => item.hostId !== memberId) }));
     setIncoming((current) => ({
       ...current,
@@ -283,6 +318,7 @@ export function JoinActivityProvider({
   }, []);
 
   const refreshFeed = useCallback(() => {
+    hiddenMembers.current.clear();
     setOutcomes((current) => without(current, (_id, outcome) => outcome === "blocked"));
     loadFeed(feedQuery.current);
   }, [loadFeed]);

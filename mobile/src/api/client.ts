@@ -3,7 +3,9 @@ import axios from "axios";
 // Set EXPO_PUBLIC_API_URL in mobile/.env.local to use the real API (see .env.example).
 export const apiClient = axios.create({
   baseURL: process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000",
-  timeout: 10000,
+  // A sleeping staging server can need most of a minute for its first answer. Giving up early at
+  // launch would lose the session: the server replaces the refresh token even if nobody is waiting.
+  timeout: 60000,
 });
 
 type AccessTokenProvider = () => string | undefined;

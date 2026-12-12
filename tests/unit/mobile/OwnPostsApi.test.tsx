@@ -177,7 +177,7 @@ describe("Add Activity with the API", () => {
     await fireEvent.changeText(screen.getByLabelText("A note for your campus buddy"), "Thesis writing");
     await fireEvent.press(screen.getByRole("button", { name: "Publish activity" }));
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("Home"));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("Home", undefined, { pop: true }));
     expect(service.create).toHaveBeenCalledWith({
       category: "Library",
       venueId: 2,
@@ -269,7 +269,7 @@ describe("Editing an own post", () => {
     await fireEvent.changeText(await screen.findByLabelText("A note for your campus buddy"), "Room 3, second floor");
     await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("Home"));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("Home", undefined, { pop: true }));
     expect(service.update).toHaveBeenCalledWith(7, { note: "Room 3, second floor" });
   });
 
@@ -281,7 +281,7 @@ describe("Editing an own post", () => {
     await fireEvent.changeText(screen.getByLabelText("End time"), "22:00");
     await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("Home"));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("Home", undefined, { pop: true }));
     expect(service.update).toHaveBeenCalledWith(7, {
       venueId: 2,
       date: "2026-12-10",
@@ -303,7 +303,7 @@ describe("Editing an own post", () => {
     expect(screen.getByText("Its pending join requests and their chats are deleted too.")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Yes, delete it" }));
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("Home"));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("Home", undefined, { pop: true }));
     expect(service.remove).toHaveBeenCalledWith(7);
   });
 

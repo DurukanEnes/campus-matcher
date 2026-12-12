@@ -24,7 +24,10 @@ export type MyProfile = {
 };
 
 /** Only the fields that changed; anything left out stays as it is on the server. */
-export type ProfileChanges = Partial<Pick<MyProfile, "name" | "department" | "interests" | "activityPreferences">>;
+export type ProfileChanges = Partial<MyProfile>;
+
+/** What the edit form holds; its department field shows `departmentLabel`. */
+export type ProfileForm = Omit<MyProfile, "faculty">;
 
 export type ProfileErrorCode =
   | "SESSION_EXPIRED"
@@ -79,7 +82,8 @@ export function fromProfileResponse(body: ProfileResponse): MyProfile {
 export function toProfileUpdate(changes: ProfileChanges) {
   const body: Record<string, unknown> = {};
   if (changes.name !== undefined) body.display_name = changes.name.trim();
-  // An empty department clears it on the server.
+  // Empty text clears the field on the server.
+  if (changes.faculty !== undefined) body.faculty = changes.faculty.trim() || null;
   if (changes.department !== undefined) body.department = changes.department.trim() || null;
   if (changes.interests !== undefined) body.interests = changes.interests;
   if (changes.activityPreferences !== undefined) {
@@ -128,10 +132,14 @@ export function validateProfileForm(form: { name: string; department: string; in
 }
 
 /** Compares the form with the saved profile and keeps only what changed. */
-export function profileChanges(saved: MyProfile, next: Required<ProfileChanges>): ProfileChanges {
+export function profileChanges(saved: MyProfile, next: ProfileForm): ProfileChanges {
   const changes: ProfileChanges = {};
   if (next.name.trim() !== saved.name) changes.name = next.name;
-  if (next.department.trim() !== saved.department) changes.department = next.department;
+  if (next.department.trim() !== departmentLabel(saved)) {
+    changes.department = next.department;
+    // The faculty is shown when there is no department, so clearing the field clears both.
+    if (!next.department.trim() && saved.faculty) changes.faculty = "";
+  }
   if (next.interests.join("\n") !== saved.interests.join("\n")) changes.interests = next.interests;
   const ordered = ACTIVITY_CATEGORIES.filter((category) => next.activityPreferences.includes(category));
   if (ordered.join() !== saved.activityPreferences.join()) changes.activityPreferences = ordered;
