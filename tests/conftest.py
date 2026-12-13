@@ -1,5 +1,5 @@
 import os
-from datetime import date, time
+from datetime import time
 from types import SimpleNamespace
 
 # Test settings; set before any app module reads them.
@@ -15,6 +15,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.activities.service import now_local
 from app.auth import mailer, rate_limit
 from app.auth import service as auth_service
 from app.auth.passwords import hash_password
@@ -204,7 +205,7 @@ def make_chat(db, make_user, make_venue):
             owner_id=owner.id,
             category_id=venue.category_id,
             venue_id=venue.id,
-            planned_date=planned_date or date.today(),
+            planned_date=planned_date or now_local().date(),
             start_time=time(10, 0),
             end_time=time(11, 0),
             status="MATCHED",
