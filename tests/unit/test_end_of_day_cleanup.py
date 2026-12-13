@@ -141,7 +141,7 @@ def test_end_of_day_run_keeps_the_evidence_of_a_fresh_report(db, make_user, make
     make_report(db, reporter, owner, now - timedelta(hours=3))
 
     cleanup.delete_expired_posts(db, TODAY)
-    assert cleanup.purge_report_evidence(db) == 0
+    assert cleanup.purge_report_evidence(db, now) == 0
 
     assert db.query(ActivityPost).count() == 0
     assert db.query(Report).one().evidence is not None
@@ -176,8 +176,15 @@ def test_evidence_purge_is_idempotent_and_ignores_old_reports_without_evidence(d
 
 
 def test_a_failing_purge_does_not_stop_run_once(db, monkeypatch):
-    monkeypatch.setattr(cleanup, "purge_expired_evidence", lambda db: 1 / 0)
+    calls = []
+
+    def failing_purge(db, now=None):
+        calls.append(now)
+        return 1 / 0
+
+    monkeypatch.setattr(cleanup, "purge_expired_evidence", failing_purge)
     assert cleanup.purge_report_evidence(db) == 0
+    assert calls == [None]  # the purge was reached and its error swallowed
 
 
 def test_run_is_idempotent(db, make_user, make_venue):
@@ -256,11 +263,18 @@ def test_scheduler_catches_up_first_then_runs_at_2359(monkeypatch):
 
 def test_run_once_still_deletes_posts_when_the_evidence_purge_fails(db, make_user, make_venue, monkeypatch):
     make_post(db, make_user(), make_venue(), TODAY)
-    monkeypatch.setattr(cleanup, "purge_expired_evidence", lambda db: 1 / 0)
+    calls = []
+
+    def failing_purge(db, now=None):
+        calls.append(now)
+        return 1 / 0
+
+    monkeypatch.setattr(cleanup, "purge_expired_evidence", failing_purge)
     # run_once opens its own session; hand it the test session.
     fake_session_module = SimpleNamespace(SessionLocal=lambda: db)
     monkeypatch.setitem(sys.modules, "app.database.session", fake_session_module)
     monkeypatch.setattr(db, "close", lambda: None)
 
     assert cleanup.run_once(TODAY) == 1
+    assert calls == [None]
     assert db.query(ActivityPost).count() == 0
