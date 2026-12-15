@@ -51,6 +51,22 @@ export type ReportBody = {
   earlier_report_count: number;
 };
 
+/** `ReportEvidenceOut`: what the report saved when it was submitted (FR-29). */
+export type ReportEvidenceBody = {
+  post: ReportBody["post"];
+  reported_member_profile: {
+    user_id: number;
+    display_name: string | null;
+    faculty: string | null;
+    department: string | null;
+    interests: string[];
+  };
+  messages: { sender_id: number; content: string; sent_at: string | null }[];
+};
+
+/** `ReportDetailOut`; the evidence is null once the report is handled or 7 days old. */
+export type ReportDetailBody = ReportBody & { evidence: ReportEvidenceBody | null };
+
 // ---- Screen models ----------------------------------------------------------
 
 export type MemberCard = { id: string; name: string; department: string; blockedByMe: boolean };
@@ -67,10 +83,19 @@ export type AdminReport = {
   reportedMemberId: string;
   reportedMember: string;
   reportedMemberSuspended: boolean;
+  /** "Suspended until 18 Dec, 14:00" or "Suspended permanently", while suspended. */
+  suspension: string | null;
   /** "Activity post · <venue>" for a post report, otherwise the member's name. */
   title: string;
   isPostReport: boolean;
   earlierReportCount: number;
+};
+
+/** The evidence saved with a report, as the admin screen shows it. */
+export type ReportEvidence = {
+  post: { title: string; when: string; note: string } | null;
+  profile: { name: string; department: string; interests: string[] };
+  messages: { id: string; from: string; byReportedMember: boolean; text: string; sent: string }[];
 };
 
 export type NewApiReport = {
@@ -90,6 +115,7 @@ export type ModerationErrorCode =
   | "CANNOT_REPORT_SELF"
   | "REPORT_ALREADY_HANDLED"
   | "CANNOT_SUSPEND_ADMIN"
+  | "NOT_SUSPENDED"
   | "INVALID"
   | "NETWORK"
   | "UNKNOWN";
@@ -110,6 +136,10 @@ export type ModerationService = {
   listReports(tab: ReportTab): Promise<AdminReport[]>;
   dismissReport(reportId: string): Promise<void>;
   suspendFromReport(reportId: string, duration: SuspensionDuration): Promise<void>;
+  /** The evidence of a report (FR-29), or null when it no longer exists. */
+  getEvidence(reportId: string): Promise<ReportEvidence | null>;
+  /** FR-22: ends a suspension early; the member can log in again. */
+  liftSuspension(memberId: string): Promise<void>;
 };
 
 // ---- Mapping ----------------------------------------------------------------
@@ -131,6 +161,19 @@ const reasonFromApi: Record<ApiReportReason, ReportReason> = {
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const clock = (date: Date) => `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+
+/** "18 Dec, 14:00" for an ISO time stamp, in local time. */
+export function dateTimeLabel(iso: string): string {
+  const date = new Date(iso);
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}, ${clock(date)}`;
+}
+
+export function suspensionLabel(member: ReportBody["reported_member"]): string | null {
+  if (member.status !== "SUSPENDED") return null;
+  return member.suspended_until ? `Suspended until ${dateTimeLabel(member.suspended_until)}` : "Suspended permanently";
+}
 
 /** "Today", "Yesterday", or "3 Dec" for an ISO time stamp. */
 export function submittedLabel(createdAt: string, today: Date = new Date()): string {
@@ -165,9 +208,39 @@ export function fromReportBody(body: ReportBody, today?: Date): AdminReport {
     reportedMemberId: String(body.reported_member.user_id),
     reportedMember,
     reportedMemberSuspended: body.reported_member.status === "SUSPENDED",
+    suspension: suspensionLabel(body.reported_member),
     title: body.post ? `Activity post · ${body.post.venue}` : reportedMember,
     isPostReport: body.post !== null,
     earlierReportCount: body.earlier_report_count,
+  };
+}
+
+export function fromEvidenceBody(body: ReportDetailBody): ReportEvidence | null {
+  const evidence = body.evidence;
+  if (!evidence) return null;
+  const profile = evidence.reported_member_profile;
+  const reportedName = profile.display_name?.trim() || body.reported_member.display_name?.trim() || UNKNOWN_NAME;
+  const reporterName = body.reporter.display_name?.trim() || UNKNOWN_NAME;
+  const post = evidence.post;
+  return {
+    post: post
+      ? {
+          title: `${post.category} · ${post.venue}`,
+          when: `${post.planned_date.split("-").reverse().join(".")} · ${post.start_time.slice(0, 5)}–${post.end_time.slice(0, 5)}`,
+          note: post.note ?? "",
+        }
+      : null,
+    profile: { name: reportedName, department: profile.department || profile.faculty || "", interests: profile.interests },
+    messages: evidence.messages.map((message, index) => {
+      const byReportedMember = message.sender_id === profile.user_id;
+      return {
+        id: String(index),
+        from: byReportedMember ? reportedName : message.sender_id === body.reporter.user_id ? reporterName : UNKNOWN_NAME,
+        byReportedMember,
+        text: message.content,
+        sent: message.sent_at ? dateTimeLabel(message.sent_at) : "",
+      };
+    }),
   };
 }
 
@@ -181,6 +254,7 @@ const errorCopy: Record<ModerationErrorCode, string> = {
   CANNOT_REPORT_SELF: "You can’t report yourself.",
   REPORT_ALREADY_HANDLED: "This report was already handled.",
   CANNOT_SUSPEND_ADMIN: "Administrator accounts can’t be suspended.",
+  NOT_SUSPENDED: "This member is no longer suspended.",
   INVALID: "Check the details and try again.",
   NETWORK: "Can’t reach CampusMatcher. Check your connection and try again.",
   UNKNOWN: "Something went wrong. Try again.",
@@ -195,6 +269,7 @@ const codeByApiCode: Record<string, ModerationErrorCode> = {
   CANNOT_REPORT_SELF: "CANNOT_REPORT_SELF",
   REPORT_ALREADY_HANDLED: "REPORT_ALREADY_HANDLED",
   CANNOT_SUSPEND_ADMIN: "CANNOT_SUSPEND_ADMIN",
+  NOT_SUSPENDED: "NOT_SUSPENDED",
 };
 
 export function moderationError(code: ModerationErrorCode): ModerationError {
@@ -261,6 +336,12 @@ export function createModerationService(
     },
     async suspendFromReport(reportId, duration) {
       await call(() => client.post(`/admin/reports/${reportId}/suspend`, { duration }));
+    },
+    async getEvidence(reportId) {
+      return fromEvidenceBody(await call(() => client.get<ReportDetailBody>(`/admin/reports/${reportId}`)));
+    },
+    async liftSuspension(memberId) {
+      await call(() => client.post(`/admin/users/${memberId}/lift-suspension`));
     },
   };
 }

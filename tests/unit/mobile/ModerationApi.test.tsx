@@ -8,6 +8,7 @@ import { joinActivityError, type JoinActivityService } from "../../../mobile/src
 import { ModerationProvider } from "../../../mobile/src/moderation/ModerationContext";
 import {
   createModerationService,
+  fromEvidenceBody,
   fromReportBody,
   moderationError,
   toModerationError,
@@ -16,6 +17,8 @@ import {
   type ModerationService,
   type NewApiReport,
   type ReportBody,
+  type ReportDetailBody,
+  type ReportEvidenceBody,
 } from "../../../mobile/src/moderation/moderationService";
 import { ProfileProvider } from "../../../mobile/src/profile/ProfileContext";
 import { PrototypeProvider } from "../../../mobile/src/prototype/PrototypeData";
@@ -66,6 +69,10 @@ const people = [ECE, ADA, ADMIN];
 function fakeBackend() {
   const blocks: { blocker: number; blocked: number }[] = [];
   const suspended = new Set<number>();
+  const suspendedUntil = new Map<number, string>();
+  /** Chat messages between members, saved as evidence when a report is sent. */
+  const messages: ReportEvidenceBody["messages"] = [];
+  const evidence = new Map<number, ReportEvidenceBody>();
   const posts = [
     { id: 11, owner_id: ADA.id, category: "Gym", venue: "Ayazağa Campus Gym", planned_date: "2026-12-08", start_time: "18:30:00", end_time: "19:30:00", note: "Leg day." },
   ];
@@ -89,7 +96,7 @@ function fakeBackend() {
         display_name: personName(report.reported),
         email: "member@itu.edu.tr",
         status: suspended.has(report.reported) ? "SUSPENDED" : "ACTIVE",
-        suspended_until: null,
+        suspended_until: suspendedUntil.get(report.reported) ?? null,
       },
       post: post ? { ...post, status: "OPEN" } : null,
       earlier_report_count: reports.filter((item) => item.reported === report.reported && item.id !== report.id).length,
@@ -123,7 +130,15 @@ function fakeBackend() {
       const body = toReportBody(report);
       const reported = body.post_id !== undefined ? posts.find((post) => post.id === body.post_id)!.owner_id : body.reported_user_id!;
       if (reported === viewerId) throw moderationError("CANNOT_REPORT_SELF");
-      reports.push({ id: nextReportId++, reporter: viewerId, reported, postId: body.post_id, reason: body.reason, details: body.details ?? null, status: "PENDING" });
+      const id = nextReportId++;
+      reports.push({ id, reporter: viewerId, reported, postId: body.post_id, reason: body.reason, details: body.details ?? null, status: "PENDING" });
+      const post = posts.find((item) => item.id === body.post_id);
+      const person = people.find((item) => item.id === reported)!;
+      evidence.set(id, {
+        post: post ? { ...post, status: "OPEN" } : null,
+        reported_member_profile: { user_id: reported, display_name: person.name, faculty: null, department: person.department, interests: ["Gym"] },
+        messages: messages.filter((message) => [viewerId, reported].includes(message.sender_id)),
+      });
     }),
     listReports: jest.fn(async (tab) => {
       if (viewerId !== ADMIN.id) throw moderationError("ADMIN_ONLY");
@@ -133,11 +148,22 @@ function fakeBackend() {
     }),
     dismissReport: jest.fn(async (reportId) => {
       reports.find((report) => report.id === Number(reportId))!.status = "DISMISSED";
+      evidence.delete(Number(reportId));
     }),
-    suspendFromReport: jest.fn(async (reportId) => {
+    suspendFromReport: jest.fn(async (reportId, duration) => {
       const report = reports.find((item) => item.id === Number(reportId))!;
       report.status = "RESOLVED";
+      evidence.delete(report.id);
       suspended.add(report.reported);
+      if (duration !== "PERMANENT") suspendedUntil.set(report.reported, "2026-12-15T09:00:00Z");
+    }),
+    getEvidence: jest.fn(async (reportId) => {
+      const report = reports.find((item) => item.id === Number(reportId))!;
+      return fromEvidenceBody({ ...toBody(report), evidence: evidence.get(report.id) ?? null });
+    }),
+    liftSuspension: jest.fn(async (memberId) => {
+      if (!suspended.delete(Number(memberId))) throw moderationError("NOT_SUSPENDED");
+      suspendedUntil.delete(Number(memberId));
     }),
   });
 
@@ -161,6 +187,8 @@ function fakeBackend() {
     getMyActivities: jest.fn(async () => []),
     getIncomingRequests: jest.fn(async () => []),
     getSentRequests: jest.fn(async () => []),
+    withdrawRequest: jest.fn(async () => undefined),
+    cancelMatch: jest.fn(async () => undefined),
     sendJoinRequest: jest.fn(async () => {
       throw joinActivityError("UNKNOWN");
     }),
@@ -168,7 +196,7 @@ function fakeBackend() {
     rejectRequest: jest.fn(async () => undefined),
   });
 
-  return { reports, blocks, suspended, moderationFor, feedFor };
+  return { reports, blocks, suspended, messages, moderationFor, feedFor };
 }
 
 type Backend = ReturnType<typeof fakeBackend>;
@@ -457,6 +485,84 @@ describe("admin review (US-14, FR-22, FR-23)", () => {
     expect(await screen.findByText("No handled reports yet.")).toBeTruthy();
   });
 
+  test("FR-29: the administrator sees the evidence saved with the report", async () => {
+    const backend = fakeBackend();
+    backend.messages.push(
+      { sender_id: ECE.id, content: "Hi, is the gym plan still on?", sent_at: "2026-12-08T07:00:00Z" },
+      { sender_id: ADA.id, content: "Send me your number first.", sent_at: "2026-12-08T07:05:00Z" },
+    );
+    await backend.moderationFor(ECE.id).report({ postId: "11", reason: "Harassment", details: "" });
+    await renderAs(backend, ADMIN, <AdminReportsScreen />);
+
+    expect(await screen.findByText("Saved when the report was sent")).toBeTruthy();
+    expect(screen.getByText("Gym · Ayazağa Campus Gym")).toBeTruthy();
+    expect(screen.getByText("08.12.2026 · 18:30–19:30")).toBeTruthy();
+    expect(screen.getByText("“Leg day.”")).toBeTruthy();
+    expect(screen.getByText("Ada Demir · Computer Engineering")).toBeTruthy();
+    expect(screen.getByText("Interests: Gym")).toBeTruthy();
+    expect(screen.getByText(/^Ece Yılmaz · .*: Hi, is the gym plan still on\?$/)).toBeTruthy();
+    expect(screen.getByText(/^Ada Demir · .*: Send me your number first\.$/)).toBeTruthy();
+  });
+
+  test("a handled report says that its evidence was deleted", async () => {
+    const backend = await withReport();
+    await renderAs(backend, ADMIN, <AdminReportsScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Dismiss report" }));
+    await screen.findByText("No open reports.");
+
+    await fireEvent.press(screen.getByRole("button", { name: "Handled" }));
+
+    expect(await screen.findByText("The evidence was deleted when the report was handled.")).toBeTruthy();
+  });
+
+  test("evidence that couldn't be loaded can be loaded again", async () => {
+    const backend = await withReport();
+    const service = backend.moderationFor(ADMIN.id);
+    service.getEvidence.mockRejectedValueOnce(moderationError("NETWORK"));
+    await renderAs(backend, ADMIN, <AdminReportsScreen />, service);
+
+    expect(await screen.findByText("We couldn’t load the evidence")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Saved when the report was sent")).toBeTruthy();
+  });
+
+  test("FR-22: the administrator lifts a suspension after confirming", async () => {
+    const backend = await withReport();
+    const service = backend.moderationFor(ADMIN.id);
+    await renderAs(backend, ADMIN, <AdminReportsScreen />, service);
+    await fireEvent.press(await screen.findByRole("button", { name: "7 days" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Suspend account" }));
+    await pressAlertButton("Suspend");
+    await screen.findByText("No open reports.");
+    await fireEvent.press(screen.getByRole("button", { name: "Handled" }));
+    expect(await screen.findByText(/^Suspended until \d+ Dec, \d\d:\d\d$/)).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Lift suspension" }));
+    expect(alertSpy).toHaveBeenLastCalledWith("Lift the suspension of Ada Demir?", expect.any(String), expect.any(Array));
+    await pressAlertButton("Lift");
+
+    expect(service.liftSuspension).toHaveBeenCalledWith("2");
+    expect(backend.suspended.has(ADA.id)).toBe(false);
+    await screen.findByText("RESOLVED");
+    expect(screen.queryByText("Account suspended")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Lift suspension" })).toBeNull();
+  });
+
+  test("a permanent suspension says so, and a suspension lifted meanwhile is explained", async () => {
+    const backend = await withReport();
+    const service = backend.moderationFor(ADMIN.id);
+    await service.suspendFromReport("1", "PERMANENT");
+    await renderAs(backend, ADMIN, <AdminReportsScreen />, service);
+    await fireEvent.press(screen.getByRole("button", { name: "Handled" }));
+    expect(await screen.findByText("Suspended permanently")).toBeTruthy();
+
+    service.liftSuspension.mockRejectedValueOnce(moderationError("NOT_SUSPENDED"));
+    await fireEvent.press(screen.getByRole("button", { name: "Lift suspension" }));
+    await pressAlertButton("Lift");
+
+    expect(await screen.findByText("This member is no longer suspended.")).toBeTruthy();
+  });
+
   test("cancelling a suspension changes nothing", async () => {
     const backend = await withReport();
     const service = backend.moderationFor(ADMIN.id);
@@ -549,6 +655,27 @@ test("WBS-8.2b done: a member reports a post and an administrator suspends its h
   expect(await screen.findByText("No plans match just yet.")).toBeTruthy();
 });
 
+const detailBody: ReportDetailBody = {
+  id: 5,
+  reason: "HARASSMENT",
+  details: null,
+  status: "PENDING",
+  created_at: "2026-12-08T08:00:00Z",
+  reviewed_at: null,
+  reporter: { user_id: 1, display_name: null },
+  reported_member: { user_id: 2, display_name: "Ada Demir", email: "ada@itu.edu.tr", status: "ACTIVE", suspended_until: null },
+  post: null,
+  earlier_report_count: 0,
+  evidence: {
+    post: null,
+    reported_member_profile: { user_id: 2, display_name: null, faculty: "Faculty of Science", department: null, interests: [] },
+    messages: [
+      { sender_id: 1, content: "Hello", sent_at: null },
+      { sender_id: 2, content: "Go away", sent_at: "2026-12-08T07:00:00Z" },
+    ],
+  },
+};
+
 describe("API client", () => {
   const ok = <T,>(data: T) => Promise.resolve({ data } as AxiosResponse<T>);
   const client = () => ({ get: jest.fn(() => ok([] as unknown)), post: jest.fn(() => ok({})), delete: jest.fn(() => ok({})) });
@@ -570,6 +697,9 @@ describe("API client", () => {
     await service.listReports("handled");
     await service.dismissReport("4");
     await service.suspendFromReport("5", "PERMANENT");
+    http.get.mockImplementationOnce(() => ok(detailBody as unknown));
+    expect((await service.getEvidence("5"))?.profile.name).toBe("Ada Demir");
+    await service.liftSuspension("2");
 
     expect(http.post).toHaveBeenNthCalledWith(1, "/blocks", { user_id: 2 });
     expect(http.delete).toHaveBeenCalledWith("/blocks/2");
@@ -578,6 +708,8 @@ describe("API client", () => {
     expect(http.get).toHaveBeenNthCalledWith(2, "/admin/reports", { params: { status: "handled" } });
     expect(http.post).toHaveBeenNthCalledWith(3, "/admin/reports/4/dismiss");
     expect(http.post).toHaveBeenNthCalledWith(4, "/admin/reports/5/suspend", { duration: "PERMANENT" });
+    expect(http.get).toHaveBeenNthCalledWith(3, "/admin/reports/5");
+    expect(http.post).toHaveBeenNthCalledWith(5, "/admin/users/2/lift-suspension");
   });
 
   test("reads a member's profile with the block state", async () => {
@@ -596,6 +728,7 @@ describe("API client", () => {
     expect(toModerationError(httpError(400, "CANNOT_REPORT_SELF")).code).toBe("CANNOT_REPORT_SELF");
     expect(toModerationError(httpError(409, "REPORT_ALREADY_HANDLED")).code).toBe("REPORT_ALREADY_HANDLED");
     expect(toModerationError(httpError(400, "CANNOT_SUSPEND_ADMIN")).code).toBe("CANNOT_SUSPEND_ADMIN");
+    expect(toModerationError(httpError(409, "NOT_SUSPENDED")).code).toBe("NOT_SUSPENDED");
     expect(toModerationError(httpError(404, "USER_NOT_FOUND")).code).toBe("NOT_FOUND");
     expect(toModerationError(httpError(403)).code).toBe("ADMIN_ONLY");
     expect(toModerationError(httpError(401)).code).toBe("SESSION_EXPIRED");
@@ -628,10 +761,30 @@ describe("mapping", () => {
       reportedMemberId: "2",
       reportedMember: "Ada Demir",
       reportedMemberSuspended: false,
+      suspension: null,
       title: "Ada Demir",
       isPostReport: false,
       earlierReportCount: 2,
     });
+  });
+
+  test("a suspension shows its end, or that it is permanent", () => {
+    const suspendedMember = (until: string | null) => ({ ...body, reported_member: { ...body.reported_member, status: "SUSPENDED", suspended_until: until } });
+    expect(fromReportBody(suspendedMember(null), TODAY).suspension).toBe("Suspended permanently");
+    expect(fromReportBody(suspendedMember("2026-12-15T09:00:00Z"), TODAY).suspension).toMatch(/^Suspended until 1[56] Dec, \d\d:\d\d$/);
+  });
+
+  test("the evidence names who wrote each message; none means it was deleted", () => {
+    const evidence = fromEvidenceBody(detailBody);
+    expect(evidence).toMatchObject({
+      post: null,
+      profile: { name: "Ada Demir", department: "Faculty of Science", interests: [] },
+      messages: [
+        { from: "İTÜ member", byReportedMember: false, text: "Hello" },
+        { from: "Ada Demir", byReportedMember: true, text: "Go away" },
+      ],
+    });
+    expect(fromEvidenceBody({ ...detailBody, evidence: null })).toBeNull();
   });
 
   test("the request body leaves out empty details", () => {

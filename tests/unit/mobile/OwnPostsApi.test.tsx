@@ -307,15 +307,45 @@ describe("Editing an own post", () => {
     expect(service.remove).toHaveBeenCalledWith(7);
   });
 
-  test("a matched post can't be changed or deleted", async () => {
+  test("a matched post can't be changed", async () => {
     const service = fakeActivities({ get: jest.fn(async () => ownPost({ status: "MATCHED" })) });
     await renderSignedIn(<CreateActivityScreen now={now} activityService={service} />);
 
     expect(await screen.findByText("This plan is matched")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete this plan" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "See requests for your plans" }));
     expect(mockNavigate).toHaveBeenCalledWith("Requests", { tab: "Incoming" });
+  });
+
+  test("FR-28: a matched post can be deleted after a confirmation that the match is cancelled", async () => {
+    const service = fakeActivities({ get: jest.fn(async () => ownPost({ status: "MATCHED" })) });
+    await renderSignedIn(<CreateActivityScreen now={now} activityService={service} />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Delete this plan" }));
+    expect(screen.getByText(/The match is cancelled and your companion is told/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Keep it" }));
+    expect(service.remove).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Delete this plan" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Yes, delete it" }));
+    expect(service.remove).toHaveBeenCalledWith(7);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("Home", undefined, { pop: true }));
+  });
+
+  test("a failed deletion of a matched post shows the reason and stays", async () => {
+    const service = fakeActivities({
+      get: jest.fn(async () => ownPost({ status: "MATCHED" })),
+      remove: jest.fn(async () => {
+        throw new ActivityApiError("NETWORK", "Can’t reach CampusMatcher. Check your connection and try again.");
+      }),
+    });
+    await renderSignedIn(<CreateActivityScreen now={now} activityService={service} />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Delete this plan" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Yes, delete it" }));
+
+    expect(await screen.findByText("Can’t reach CampusMatcher. Check your connection and try again.")).toBeTruthy();
+    expect(mockNavigate).not.toHaveBeenCalledWith("Home", undefined, { pop: true });
   });
 
   test("a post that no longer exists says so", async () => {

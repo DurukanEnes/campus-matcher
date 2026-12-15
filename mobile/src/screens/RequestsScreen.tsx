@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag } from "../components/DesignSystem";
 import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
-import { getHiddenMemberIds, usePrototypeData } from "../prototype/PrototypeData";
+import { getHiddenMemberIds, usePrototypeData, type JoinRequest } from "../prototype/PrototypeData";
 import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, radii, spacing, typography } from "../theme/tokens";
@@ -52,6 +52,29 @@ export default function RequestsScreen() {
     setActionError(await api.respond(requestId, accept));
     setBusyId(null);
   };
+  /** Runs a request action with the API; its error is shown above the list. */
+  const run = async (requestId: string, action: () => Promise<string | null>) => {
+    setBusyId(requestId);
+    setActionError(null);
+    setActionError(await action());
+    setBusyId(null);
+  };
+  const confirmWithdraw = (request: JoinRequest) =>
+    Alert.alert("Withdraw your request?", "The host won’t see it any more, and its chat is deleted.", [
+      { text: "Keep it", style: "cancel" },
+      { text: "Withdraw", style: "destructive", onPress: () => void run(request.id, () => api!.withdraw(request.id)) },
+    ]);
+  const confirmCancel = (request: JoinRequest, otherName: string) =>
+    Alert.alert(
+      "Cancel this match?",
+      request.direction === "incoming"
+        ? `${otherName} is told, and your plan is open for new requests again.`
+        : `${otherName} is told, and the plan is open for others again.`,
+      [
+        { text: "Keep the match", style: "cancel" },
+        { text: "Cancel match", style: "destructive", onPress: () => void run(request.id, () => api!.cancelMatch(request)) },
+      ],
+    );
   const inbox = tab === "Incoming" ? api?.incoming : api?.sent;
   const inboxLoading = inbox !== undefined && inbox.requests.length === 0 && inbox.status !== "ready" && inbox.status !== "error";
   const inboxFailed = inbox !== undefined && inbox.requests.length === 0 && inbox.status === "error";
@@ -143,12 +166,32 @@ export default function RequestsScreen() {
                 <Button label="Decline" variant="quiet" disabled={busyId !== null} onPress={() => void respond(request.id, false)} />
               </View>
             ) : request.status === "pending" ? (
-              <Text style={styles.waiting}>Waiting for {activity?.host ?? "the host"} to answer.</Text>
+              <>
+                <Text style={styles.waiting}>Waiting for {activity?.host ?? "the host"} to answer.</Text>
+                {api ? (
+                  <Button
+                    label={busy ? "Withdrawing…" : "Withdraw request"}
+                    variant="quiet"
+                    disabled={busyId !== null}
+                    onPress={() => confirmWithdraw(request)}
+                  />
+                ) : null}
+              </>
             ) : request.status === "cancelled" ? (
               <Text style={styles.waiting}>This match was cancelled.</Text>
             ) : request.status === "accepted" && api ? (
               // The activity chat is connected in WBS-6.2b.
-              <Text style={styles.waiting}>You’re matched for this plan.</Text>
+              <>
+                <Text style={styles.waiting}>You’re matched for this plan.</Text>
+                {api.canCancelMatch(request) ? (
+                  <Button
+                    label={busy ? "Cancelling…" : "Cancel match"}
+                    variant="quiet"
+                    disabled={busyId !== null}
+                    onPress={() => confirmCancel(request, isIncoming ? request.requester : activity?.host ?? "The host")}
+                  />
+                ) : null}
+              </>
             ) : request.status === "accepted" ? (
               <Button label="Open activity chat" variant="secondary" onPress={() => navigation.navigate("Chat", { requestId: request.id })} />
             ) : null}

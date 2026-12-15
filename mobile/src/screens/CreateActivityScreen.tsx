@@ -245,8 +245,8 @@ export default function CreateActivityScreen({
           <Text style={styles.stateTitle}>This plan is matched</Text>
           <Text style={styles.stateBody}>
             {original.category} · {original.venue.name}, {dateLabel(original.planned_date, today)}{" "}
-            {apiTime(original.start_time)}–{apiTime(original.end_time)}. A matched plan can’t be changed or deleted;
-            agree on the details in its chat.
+            {apiTime(original.start_time)}–{apiTime(original.end_time)}. A matched plan can’t be changed; agree on
+            the details in its chat.
           </Text>
           <Button
             label="See requests for your plans"
@@ -254,6 +254,26 @@ export default function CreateActivityScreen({
             onPress={() => navigation.navigate("Requests", { tab: "Incoming" })}
           />
         </Card>
+        {/* FR-28: a matched plan can still be deleted; the server cancels the match first. */}
+        <View style={styles.editActions}>
+          {formError ? (
+            <Text accessibilityRole="alert" style={styles.formError}>
+              {formError}
+            </Text>
+          ) : null}
+          {confirmingDelete ? (
+            <Card style={styles.confirmCard}>
+              <Text style={styles.stateTitle}>Delete this matched plan?</Text>
+              <Text style={styles.stateBody}>
+                The match is cancelled and your companion is told. The plan, its requests, and its chats are deleted.
+              </Text>
+              <Button label={saving ? "Deleting…" : "Yes, delete it"} variant="danger" onPress={deletePost} disabled={saving} />
+              <Button label="Keep it" variant="secondary" onPress={() => setConfirmingDelete(false)} />
+            </Card>
+          ) : (
+            <Button label="Delete this plan" variant="quiet" onPress={() => setConfirmingDelete(true)} disabled={saving} />
+          )}
+        </View>
       </Page>
     );
   }

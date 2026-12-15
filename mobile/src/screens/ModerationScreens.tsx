@@ -10,7 +10,14 @@ import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { useModerationApi, type ModerationApi } from "../moderation/ModerationContext";
-import type { AdminReport, BlockedMember, MemberCard, ReportTab as ApiReportTab, SuspensionDuration } from "../moderation/moderationService";
+import type {
+  AdminReport,
+  BlockedMember,
+  MemberCard,
+  ReportEvidence,
+  ReportTab as ApiReportTab,
+  SuspensionDuration,
+} from "../moderation/moderationService";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 import { MenuRow } from "./ProfileScreens";
 
@@ -481,6 +488,66 @@ function ReportActions({
   );
 }
 
+/** FR-29: what the report saved when it was submitted, read for the selected report. */
+function ReportEvidenceSection({ api, report }: { api: ModerationApi; report: AdminReport }) {
+  const [evidence, setEvidence] = useState<Load<ReportEvidence | null>>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setEvidence({ status: "loading" });
+    api.service.getEvidence(report.id).then(
+      (data) => active && setEvidence({ status: "ready", data }),
+      (error: Error) => active && setEvidence({ status: "error", message: error.message }),
+    );
+    return () => {
+      active = false;
+    };
+  }, [api.service, report.id, attempt]);
+
+  if (evidence.status === "loading") return <LoadingCard label="Loading the evidence…" />;
+  if (evidence.status === "error") {
+    return <ErrorCard title="We couldn’t load the evidence" message={evidence.message} onRetry={() => setAttempt((n) => n + 1)} />;
+  }
+  const saved = evidence.data;
+  if (!saved) {
+    return (
+      <Card style={styles.noticeCard}>
+        <Text style={styles.muted}>
+          {report.status === "pending"
+            ? "No evidence is kept for this report any more: evidence is deleted 7 days after a report."
+            : "The evidence was deleted when the report was handled."}
+        </Text>
+      </Card>
+    );
+  }
+  return (
+    <Card style={styles.detailCard}>
+      <Text style={styles.cardTitle}>Saved when the report was sent</Text>
+      {saved.post ? (
+        <>
+          <Text style={styles.evidenceLabel}>POST</Text>
+          <Text style={styles.muted}>{saved.post.title}</Text>
+          <Text style={styles.muted}>{saved.post.when}</Text>
+          {saved.post.note ? <Text style={styles.muted}>“{saved.post.note}”</Text> : null}
+        </>
+      ) : null}
+      <Text style={styles.evidenceLabel}>PROFILE</Text>
+      <Text style={styles.muted}>{[saved.profile.name, saved.profile.department].filter(Boolean).join(" · ")}</Text>
+      {saved.profile.interests.length ? <Text style={styles.muted}>Interests: {saved.profile.interests.join(", ")}</Text> : null}
+      <Text style={styles.evidenceLabel}>MESSAGES</Text>
+      {saved.messages.length ? (
+        saved.messages.map((message) => (
+          <Text key={message.id} style={message.byReportedMember ? styles.reportBody : styles.muted}>
+            {message.from}{message.sent ? ` · ${message.sent}` : ""}: {message.text}
+          </Text>
+        ))
+      ) : (
+        <Text style={styles.muted}>No messages between them.</Text>
+      )}
+    </Card>
+  );
+}
+
 function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
   const navigation = useNavigation<Navigation>();
   const [tab, setTab] = useState<ReportTab>("Open");
@@ -535,6 +602,15 @@ function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
     setBusy(false);
     loadOpenTab.current();
   };
+  const confirmLift = (report: AdminReport) =>
+    Alert.alert(
+      `Lift the suspension of ${report.reportedMember}?`,
+      "They can log in again at once. Posts and requests deleted by the suspension don’t come back.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Lift", onPress: () => void act(() => api.service.liftSuspension(report.reportedMemberId)) },
+      ],
+    );
 
   const visible = reports.status === "ready" ? reports.data : [];
   const selected = visible.find((report) => report.id === selectedId) ?? visible[0];
@@ -588,7 +664,13 @@ function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
                 ) : null}
                 <Text style={styles.reportBody}>{selected.details ? `“${selected.details}”` : "No description given."}</Text>
                 {selected.reportedMemberSuspended ? <Text style={styles.suspended}>Account suspended</Text> : null}
+                {selected.suspension ? <Text style={styles.muted}>{selected.suspension}</Text> : null}
               </Card>
+              {selected.reportedMemberSuspended ? (
+                <Button label="Lift suspension" variant="secondary" disabled={busy} onPress={() => confirmLift(selected)} />
+              ) : null}
+              <SectionTitle title="Evidence" />
+              <ReportEvidenceSection key={selected.id} api={api} report={selected} />
               {selected.status === "pending" ? (
                 <ReportActions
                   key={selected.id}
@@ -620,6 +702,7 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.ink, fontSize: typography.label, fontWeight: "700" },
   actions: { gap: spacing.sm, marginTop: spacing.lg },
   tabs: { flexDirection: "row", gap: spacing.sm, marginVertical: spacing.lg },
+  evidenceLabel: { color: colors.primary, fontSize: 10, fontWeight: "800", letterSpacing: 1.2, marginTop: spacing.sm },
   durations: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   adminNotice: { padding: spacing.md, borderRadius: radii.md, backgroundColor: colors.lavender, alignItems: "center" },
   adminNoticeText: { color: colors.ink, fontSize: 10, fontWeight: "800", letterSpacing: 1.2 },
