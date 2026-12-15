@@ -1,23 +1,24 @@
-"""E2E-12: requirements that the code on `main` does not meet yet.
+"""E2E-12: one open gap, one open question, one blocked item, and three closed gaps
+(see tests/e2e/README.md).
 
-Each test states the required behaviour from the Requirements Specification and is
-marked `xfail(strict=True, raises=AssertionError)`:
+* D1 is a *confirmed* gap against the Requirements Specification, marked
+  `xfail(strict=True, raises=AssertionError)`: `strict` turns the day the behaviour is fixed into
+  a failure, so the marker must then be removed; `raises=AssertionError` means any other error
+  (a crash, a missing fixture) still fails the run and stays visible.
+* D3, D4, D5 were gaps until WBS-2.4 (PR #54) was merged. They are now ordinary regression tests
+  with their original assertions.
+* Q1 (formerly D2, join request after the window ended) has NO test: the requirement is unclear,
+  so the observed behaviour and the open question are recorded in tests/e2e/README.md only.
+* D6 is blocked: the command contract is not final, so there is nothing meaningful to assert.
 
-* it is a *confirmed* gap (reproduced on 2026-12-15, see tests/e2e/README.md);
-* `strict` turns it into a failure the day the behaviour is fixed, so the marker
-  must then be removed and the journey becomes a normal regression test;
-* `raises=AssertionError` means any other error (a crash, a missing fixture) still
-  fails the run and stays visible.
-
-None of these tests fixes anything. Owners and ids are in the README.
+None of these tests fixes anything.
 """
-
-import importlib.util
 
 import pytest
 
+from app.auth import mailer
 from app.database.models import Report, User
-from e2e.e2e_support import MERT, TODAY, ZEYNEP, count, error_code
+from e2e.e2e_support import MERT, ZEYNEP, count, error_code
 
 gap = pytest.mark.xfail(strict=True, raises=AssertionError)
 
@@ -35,25 +36,12 @@ def test_e2e_d1_deleting_an_account_with_an_open_report_keeps_the_report(api, db
     assert count(db, Report) == 1
 
 
-@gap
-# E2E-12 / E2E-D2
-def test_e2e_d2_a_join_request_for_a_post_whose_time_window_has_ended_is_refused(
-    api, db, signup, venues, clock
-):
-    """FR-10 note: an ended post 'can no longer be joined'. On main only the feed hides it;
-    the request endpoint accepts a request until the post is deleted at 23:59."""
-    zeynep, mert = signup(ZEYNEP), signup(MERT)
-    post = zeynep.create_post("Library", venues.library, start="16:00", end="18:00")
-    clock.set(TODAY, 19, 0)
-    assert post["id"] not in mert.feed_ids()  # the feed already hides it
-    response = mert.request_to_join(post["id"])
-    assert response.status_code in (403, 409, 422), (response.status_code, response.text)
-
-
-@gap
-# E2E-12 / E2E-D3
+# E2E-12 / E2E-D3 (closed by WBS-2.4, PR #54)
 def test_e2e_d3_the_sixth_failed_login_locks_the_account_for_15_minutes(api, signup, clock):
-    """NFR-15 / WBS-2.4 (branch feature/wbs-2-4-account-security, not merged)."""
+    """NFR-15: 5 failed logins in 15 minutes lock the login for 15 minutes.
+
+    Implemented by WBS-2.4 (Ali, PR #54). The status `429` is the code chosen there and in the
+    Design Specification; the Requirements Specification only requires the lock."""
     zeynep = signup(ZEYNEP)
     for _ in range(5):
         assert zeynep.login(password="wrong-pass1").status_code == 401
@@ -63,22 +51,38 @@ def test_e2e_d3_the_sixth_failed_login_locks_the_account_for_15_minutes(api, sig
     assert zeynep.login().status_code == 200
 
 
-@gap
-# E2E-12 / E2E-D4
+# E2E-12 / E2E-D4 (closed by WBS-2.4, PR #54)
 def test_e2e_d4_more_than_100_requests_a_minute_get_429(api, signup):
-    """NFR-15 / WBS-2.4 (not merged): a member sending over 100 requests a minute gets 429."""
+    """NFR-15: a user sending more than 100 requests a minute gets `429 Too Many Requests`.
+
+    Implemented by WBS-2.4 (PR #54). The limiter counts in process memory, so an autouse fixture in
+    tests/conftest.py resets it before every test; this test cannot limit the others."""
     zeynep = signup(ZEYNEP)
     statuses = [zeynep.get("/auth/me").status_code for _ in range(105)]
     assert 429 in statuses, "no request was limited"
 
 
-@gap
-# E2E-12 / E2E-D5
-def test_e2e_d5_a_member_can_reset_a_forgotten_password(api, signup, outbox):
-    """FR-24 / WBS-2.4 (not merged). Endpoint names follow the Design Specification
-    (docs/design-spec branch, section 3.3.1)."""
+# E2E-12 / E2E-D5 (closed by WBS-2.4, PR #54)
+def test_e2e_d5_a_member_can_reset_a_forgotten_password(api, signup, outbox, clock, monkeypatch):
+    """FR-24: reset code by e-mail, new password, all sessions ended.
+
+    Implemented by WBS-2.4 (PR #54). Two things the first version of this test got wrong,
+    now handled:
+    * FR-24 gives the reset code the limits of FR-02 (one code a minute), and signing up sent a
+      code a moment ago, so the clock moves past that minute first;
+    * the branch sends the reset code with `mailer.send_password_reset_code`, a function the shared
+      `outbox` fixture does not replace. It is captured here too (`raising=False`: the function
+      does not exist on older code, and a missing attribute must not hide the real failure, which is
+      the missing endpoint)."""
+    monkeypatch.setattr(
+        mailer,
+        "send_password_reset_code",
+        lambda to, code, minutes_valid: outbox.append((to, code)),
+        raising=False,
+    )
     zeynep = signup(ZEYNEP)
     old_refresh = zeynep.refresh_token
+    clock.advance(minutes=2)
     asked = api.post("/auth/password-reset/request", json={"email": ZEYNEP[0]})
     assert asked.status_code == 204, (asked.status_code, asked.text)
     code = [c for to, c in outbox if to == ZEYNEP[0]][-1]
@@ -92,8 +96,16 @@ def test_e2e_d5_a_member_can_reset_a_forgotten_password(api, signup, outbox):
     assert error_code(zeynep.login(password="campus123")) == "INVALID_CREDENTIALS"
 
 
-@gap
 # E2E-12 / E2E-D6
+@pytest.mark.skip(reason="BLOCKED (E2E-D6): FR-31 server command not implemented (WBS-8.3, Ali) and "
+                  "its contract (name, arguments, output, exit codes) is not final: it appears only "
+                  "in the unmerged Design Specification, not in the Requirements Specification.")
 def test_e2e_d6_the_first_administrator_can_be_created_with_a_server_command():
-    """FR-31 / WBS-8.3: `python -m app.admin promote <email>` (Design Specification 3.4.2)."""
-    assert importlib.util.find_spec("app.admin") is not None, "no app.admin module"
+    """FR-31: "The first administrator shall be created at deployment with a server command that
+    gives the administrator role to an existing verified account."
+
+    Checking that a module exists would not show compliance, so no assertion is written yet. Once
+    the contract is final the test should: create a verified account, run the command against the
+    test database, then log in and open an administrator endpoint (200, where a member gets 403);
+    and check that unknown, unverified, and suspended accounts are refused. Meanwhile the journeys
+    set the role in the database (see the `admin` fixture in conftest.py)."""
