@@ -164,18 +164,16 @@ function fakeBackend() {
   return { posts, requests, serviceFor };
 }
 
-const renderAs = (
-  me: typeof ECE,
-  service: JoinActivityService,
-  screens: React.ReactNode,
-) =>
-  render(
-    <PrototypeProvider>
-      <JoinActivityProvider service={service} me={me} today={today}>
-        {screens}
-      </JoinActivityProvider>
-    </PrototypeProvider>,
-  );
+const renderTree = (me: typeof ECE, service: JoinActivityService, screens: React.ReactNode) => (
+  <PrototypeProvider>
+    <JoinActivityProvider service={service} me={me} today={today}>
+      {screens}
+    </JoinActivityProvider>
+  </PrototypeProvider>
+);
+
+const renderAs = (me: typeof ECE, service: JoinActivityService, screens: React.ReactNode) =>
+  render(renderTree(me, service, screens));
 
 const plans = (count: number) => `${count} ${count === 1 ? "plan" : "plans"}`;
 
@@ -544,6 +542,24 @@ describe("changing plans (FR-26, FR-27, US-17)", () => {
     expect(service.withdrawRequest).toHaveBeenCalledWith(request.id);
     expect(await screen.findByText("No sent requests yet.")).toBeTruthy();
     expect(backend.requests).toHaveLength(0);
+  });
+
+  test("withdrawing the last request while the list reloads doesn't leave it loading", async () => {
+    const { backend } = await withRequest(false);
+    const service = backend.serviceFor(ECE.id);
+    mockParams = { tab: "Sent" };
+    const tree = () => renderTree(ECE, service, <RequestsScreen />);
+    const view = await render(tree());
+    await fireEvent.press(await screen.findByRole("button", { name: "Withdraw request" }));
+    // The member comes back to the screen; this reload is still running when the withdrawal ends.
+    service.getSentRequests.mockReturnValueOnce(new Promise(() => undefined));
+    mockParams = { tab: "Sent" };
+    await view.rerender(tree());
+
+    await pressAlertButton("Withdraw");
+
+    expect(await screen.findByText("No sent requests yet.")).toBeTruthy();
+    expect(screen.queryByText("Loading your requests…")).toBeNull();
   });
 
   test("a request answered meanwhile can't be withdrawn, and the list shows the answer", async () => {

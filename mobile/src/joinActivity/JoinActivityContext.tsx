@@ -312,8 +312,14 @@ export function JoinActivityProvider({
     async (requestId: string) => {
       try {
         await service.withdrawRequest(Number(requestId));
+        // A list requested before the withdrawal would bring the request back, so it is dropped,
+        // and the list is complete again.
         sentLoad.current++;
-        setSent((current) => ({ ...current, requests: current.requests.filter((request) => request.id !== requestId) }));
+        setSent((current) => ({
+          requests: current.requests.filter((request) => request.id !== requestId),
+          status: "ready",
+          error: null,
+        }));
         return null;
       } catch (reason) {
         // Answered meanwhile: the list shows what happened instead.
