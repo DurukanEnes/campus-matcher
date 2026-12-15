@@ -6,6 +6,8 @@ FastAPI-free like service.py. Rules:
 - a 6-digit code is valid for 10 minutes and for 5 wrong attempts; only the
   latest code of an address counts, so a new code makes the old one invalid;
 - a new code can be requested once a minute and 5 times an hour.
+
+The code functions are shared with password reset (password_reset.py).
 """
 
 import hashlib
@@ -110,7 +112,7 @@ def _latest_code(db: Session, email: str) -> EmailVerification | None:
     ).one_or_none()
 
 
-def _check_code_limit(db: Session, email: str, now: datetime) -> None:
+def check_code_limit(db: Session, email: str, now: datetime) -> None:
     recent = db.scalars(
         select(EmailVerification.created_at)
         .where(
@@ -126,9 +128,11 @@ def _check_code_limit(db: Session, email: str, now: datetime) -> None:
         raise CodeRateLimited(recent[-MAX_CODES_PER_HOUR] + timedelta(hours=1) - now)
 
 
-def _send_code(db: Session, email: str, now: datetime) -> None:
-    """Stores a new code and e-mails it. The code is saved only if the e-mail
-    was accepted, so a failed send does not count against the limits."""
+def send_code(db: Session, email: str, now: datetime, send=None) -> None:
+    """Stores a new code and e-mails it with `send` (the verification e-mail by
+    default). The code is saved only if the e-mail was accepted, so a failed
+    send does not count against the limits."""
+    send = send or mailer.send_verification_code
     code = _new_code()
     db.add(
         EmailVerification(
@@ -140,7 +144,7 @@ def _send_code(db: Session, email: str, now: datetime) -> None:
     )
     db.flush()
     try:
-        mailer.send_verification_code(email, code, int(CODE_TTL.total_seconds() // 60))
+        send(email, code, int(CODE_TTL.total_seconds() // 60))
     except mailer.EmailDeliveryError as exc:
         db.rollback()
         raise AuthError(*EMAIL_UNAVAILABLE) from exc
@@ -150,7 +154,7 @@ def _send_code(db: Session, email: str, now: datetime) -> None:
 # --- Use cases -----------------------------------------------------------------
 
 
-def _find_user(db: Session, email: str) -> User | None:
+def find_user(db: Session, email: str) -> User | None:
     return db.scalars(select(User).where(func.lower(User.email) == email)).one_or_none()
 
 
@@ -172,7 +176,7 @@ def register(
     email = check_email(email)
     check_password(password)
 
-    user = _find_user(db, email)
+    user = find_user(db, email)
     if user is not None and user.status != PENDING:
         raise AuthError(*EMAIL_TAKEN)
 
@@ -203,10 +207,10 @@ def register(
     db.commit()
 
     try:
-        _check_code_limit(db, email, now)
+        check_code_limit(db, email, now)
     except CodeRateLimited:
         return email  # the code sent a moment ago is still valid
-    _send_code(db, email, now)
+    send_code(db, email, now)
     return email
 
 
@@ -215,11 +219,11 @@ def resend_code(db: Session, email: str, now: datetime | None = None) -> None:
     already verified addresses, so the answer does not reveal accounts."""
     now = now or datetime.now(UTC)
     email = normalize_email(email)
-    user = _find_user(db, email)
+    user = find_user(db, email)
     if user is None or user.status != PENDING:
         return
-    _check_code_limit(db, email, now)
-    _send_code(db, email, now)
+    check_code_limit(db, email, now)
+    send_code(db, email, now)
 
 
 def verify_email(db: Session, email: str, code: str, now: datetime | None = None) -> IssuedTokens:
@@ -227,9 +231,22 @@ def verify_email(db: Session, email: str, code: str, now: datetime | None = None
     now = now or datetime.now(UTC)
     email = normalize_email(email)
     code = code.strip()
-    user = _find_user(db, email)
+    user = find_user(db, email)
+    if user is None or user.status != PENDING:
+        raise AuthError(*INVALID_CODE)
+    latest = use_latest_code(db, email, code, now)
+    latest.verified_at = now
+    user.status = "ACTIVE"
+    db.commit()
+    return start_session(db, user, now)
+
+
+def use_latest_code(db: Session, email: str, code: str, now: datetime) -> EmailVerification:
+    """Checks `code` against the latest code of the address and returns it; the
+    caller marks it used. Raises INVALID_CODE, CODE_EXPIRED, or
+    TOO_MANY_ATTEMPTS. Shared by e-mail verification and password reset."""
     latest = _latest_code(db, email)
-    if user is None or user.status != PENDING or latest is None or latest.verified_at is not None:
+    if latest is None or latest.verified_at is not None:
         raise AuthError(*INVALID_CODE)
     if latest.attempts_count >= MAX_WRONG_ATTEMPTS:
         raise AuthError(*TOO_MANY_ATTEMPTS)
@@ -251,8 +268,4 @@ def verify_email(db: Session, email: str, code: str, now: datetime | None = None
         raise AuthError(*TOO_MANY_ATTEMPTS)
     if not hmac.compare_digest(latest.otp_hash, _hash_code(email, code)):
         raise AuthError(*INVALID_CODE)
-
-    latest.verified_at = now
-    user.status = "ACTIVE"
-    db.commit()
-    return start_session(db, user, now)
+    return latest

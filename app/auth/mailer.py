@@ -33,6 +33,17 @@ def send_verification_code(to: str, code: str, minutes_valid: int) -> None:
     send_email(to, subject, text)
 
 
+def send_password_reset_code(to: str, code: str, minutes_valid: int) -> None:
+    """FR-24 (WBS-2.4)."""
+    subject = f"Your CampusMatcher password reset code: {code}"
+    text = (
+        f"Your CampusMatcher password reset code is {code}.\n\n"
+        f"It is valid for {minutes_valid} minutes. If you did not ask to reset "
+        "your password, you can ignore this e-mail; your password stays the same."
+    )
+    send_email(to, subject, text)
+
+
 def send_email(to: str, subject: str, text: str) -> None:
     backend = os.getenv("EMAIL_BACKEND", "console").strip().lower()
     if backend == "console":

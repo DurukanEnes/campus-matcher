@@ -3,7 +3,7 @@ from app.database.models.activities import (
     JoinRequest,
     Match,
 )
-from app.database.models.auth import AuthSession
+from app.database.models.auth import AuthSession, LoginFailure
 from app.database.models.catalog import Category, Venue
 from app.database.models.messaging import Chat, Message
 from app.database.models.moderation import Block, Report
@@ -18,6 +18,7 @@ __all__ = [
     "Chat",
     "EmailVerification",
     "JoinRequest",
+    "LoginFailure",
     "Match",
     "Message",
     "PushToken",
