@@ -201,6 +201,18 @@ describe("with the profile API (WBS-3.2b)", () => {
     expect(backend.current().department).toBeNull();
   });
 
+  test("too many requests in a minute are explained instead of a generic error", async () => {
+    const backend = fakeBackend();
+    backend.client.patch.mockRejectedValueOnce(httpError(429, "RATE_LIMITED"));
+    await renderProfile(createApiProfileService(() => TOKEN, backend.client));
+    await screen.findByText("Ece Yılmaz");
+
+    await fireEvent.changeText(screen.getByLabelText("Name"), "Ece");
+    await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Too many requests. Wait a moment and try again.")).toBeTruthy();
+  });
+
   test("the server's DISPLAY_NAME_REQUIRED error is shown on the name field", async () => {
     const backend = fakeBackend();
     backend.client.patch.mockRejectedValueOnce(httpError(400, "DISPLAY_NAME_REQUIRED"));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -29,6 +29,20 @@ export default function RequestsScreen() {
   const loadIncoming = api?.loadIncoming;
   const loadSent = api?.loadSent;
   const load = tab === "Incoming" ? loadIncoming : loadSent;
+  // A notification about one of the member's own posts (e.g. a cancelled match) belongs to Incoming.
+  // The own posts are read with the inbox; each notification switches the tab only once.
+  const forActivity = params?.activityId;
+  const loadIncomingFor = forActivity ? loadIncoming : undefined;
+  useEffect(() => {
+    loadIncomingFor?.();
+  }, [loadIncomingFor, params]);
+  const isOwnPost = forActivity !== undefined && api !== null && api.activities[forActivity]?.hostId === api.meId;
+  const switchedFor = useRef<typeof params>(undefined);
+  useEffect(() => {
+    if (!isOwnPost || switchedFor.current === params) return;
+    switchedFor.current = params;
+    setTab("Incoming");
+  }, [isOwnPost, params]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   // Loads when the screen opens, when the member comes back to it, and when a notification

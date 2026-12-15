@@ -729,6 +729,7 @@ describe("API client", () => {
     expect(toModerationError(httpError(409, "REPORT_ALREADY_HANDLED")).code).toBe("REPORT_ALREADY_HANDLED");
     expect(toModerationError(httpError(400, "CANNOT_SUSPEND_ADMIN")).code).toBe("CANNOT_SUSPEND_ADMIN");
     expect(toModerationError(httpError(409, "NOT_SUSPENDED")).code).toBe("NOT_SUSPENDED");
+    expect(toModerationError(httpError(429, "RATE_LIMITED")).message).toBe("Too many requests. Wait a moment and try again.");
     expect(toModerationError(httpError(404, "USER_NOT_FOUND")).code).toBe("NOT_FOUND");
     expect(toModerationError(httpError(403)).code).toBe("ADMIN_ONLY");
     expect(toModerationError(httpError(401)).code).toBe("SESSION_EXPIRED");

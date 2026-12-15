@@ -596,6 +596,26 @@ describe("changing plans (FR-26, FR-27, US-17)", () => {
     expect(await screen.findByRole("button", { name: /Send join request/ })).toBeTruthy();
   });
 
+  test("the notification of a cancelled match opens Incoming for the owner and Sent for the requester", async () => {
+    const { backend } = await withRequest(true);
+    await backend.serviceFor(ECE.id).cancelMatch(backend.requests[0].match_id!);
+    const isSelected = (name: string) => screen.getByRole("button", { name }).props.accessibilityState.selected;
+
+    mockParams = { tab: "Sent", activityId: "11" };
+    const owner = await renderAs(ADA, backend.serviceFor(ADA.id), <RequestsScreen />);
+    expect(await screen.findByText("This match was cancelled.")).toBeTruthy();
+    expect(isSelected("Incoming")).toBe(true);
+    // The member can still open the other tab afterwards.
+    await fireEvent.press(screen.getByRole("button", { name: "Sent" }));
+    expect(await screen.findByText("No sent requests yet.")).toBeTruthy();
+    expect(isSelected("Sent")).toBe(true);
+    await owner.unmount();
+
+    await renderAs(ECE, backend.serviceFor(ECE.id), <RequestsScreen />);
+    expect(await screen.findByText("This match was cancelled.")).toBeTruthy();
+    expect(isSelected("Sent")).toBe(true);
+  });
+
   test("a match can't be cancelled once the plan has started", async () => {
     const { backend } = await withRequest(true);
     backend.posts[0].start_time = "09:30:00";
@@ -677,6 +697,7 @@ describe("API client", () => {
     expect(toJoinActivityError(httpError(409, "ACTIVITY_STARTED")).code).toBe("ACTIVITY_STARTED");
     expect(toJoinActivityError(httpError(409, "MATCH_NOT_ACTIVE")).code).toBe("MATCH_NOT_ACTIVE");
     expect(toJoinActivityError(httpError(404, "MATCH_NOT_FOUND")).code).toBe("MATCH_NOT_ACTIVE");
+    expect(toJoinActivityError(httpError(429, "RATE_LIMITED")).message).toBe("Too many requests. Wait a moment and try again.");
     expect(toJoinActivityError(httpError(401)).code).toBe("SESSION_EXPIRED");
     expect(toJoinActivityError(httpError(422)).code).toBe("INVALID_REQUEST");
     expect(toJoinActivityError(new AxiosError("Network Error", "ERR_NETWORK")).code).toBe("NETWORK");

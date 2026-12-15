@@ -86,6 +86,7 @@ export type JoinActivityErrorCode =
   | "REQUESTER_NOT_ACTIVE"
   | "MATCH_NOT_ACTIVE"
   | "ACTIVITY_STARTED"
+  | "RATE_LIMITED"
   | "NETWORK"
   | "UNKNOWN";
 
@@ -283,6 +284,7 @@ const errorCopy: Record<JoinActivityErrorCode, string> = {
   REQUESTER_NOT_ACTIVE: "This member’s account is no longer active.",
   MATCH_NOT_ACTIVE: "This match was already cancelled.",
   ACTIVITY_STARTED: "This plan has already started, so the match can’t be cancelled.",
+  RATE_LIMITED: "Too many requests. Wait a moment and try again.",
   NETWORK: "Can’t reach CampusMatcher. Check your connection and try again.",
   UNKNOWN: "Something went wrong. Try again.",
 };
@@ -315,6 +317,7 @@ export function toJoinActivityError(error: unknown): JoinActivityError {
   const apiCode = (data as { detail?: { code?: string } } | undefined)?.detail?.code;
   if (status === 401) return joinActivityError("SESSION_EXPIRED");
   if (apiCode && codeByApiCode[apiCode]) return joinActivityError(codeByApiCode[apiCode]);
+  if (status === 429) return joinActivityError("RATE_LIMITED");
   if (status === 404) return joinActivityError("not-found");
   if (status === 400 || status === 422) return joinActivityError("INVALID_REQUEST");
   return joinActivityError("UNKNOWN");

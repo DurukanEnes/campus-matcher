@@ -116,6 +116,7 @@ export type ModerationErrorCode =
   | "REPORT_ALREADY_HANDLED"
   | "CANNOT_SUSPEND_ADMIN"
   | "NOT_SUSPENDED"
+  | "RATE_LIMITED"
   | "INVALID"
   | "NETWORK"
   | "UNKNOWN";
@@ -255,6 +256,7 @@ const errorCopy: Record<ModerationErrorCode, string> = {
   REPORT_ALREADY_HANDLED: "This report was already handled.",
   CANNOT_SUSPEND_ADMIN: "Administrator accounts can’t be suspended.",
   NOT_SUSPENDED: "This member is no longer suspended.",
+  RATE_LIMITED: "Too many requests. Wait a moment and try again.",
   INVALID: "Check the details and try again.",
   NETWORK: "Can’t reach CampusMatcher. Check your connection and try again.",
   UNKNOWN: "Something went wrong. Try again.",
@@ -284,6 +286,7 @@ export function toModerationError(error: unknown): ModerationError {
   const apiCode = (data as { detail?: { code?: string } } | undefined)?.detail?.code;
   if (status === 401) return moderationError("SESSION_EXPIRED");
   if (apiCode && codeByApiCode[apiCode]) return moderationError(codeByApiCode[apiCode]);
+  if (status === 429) return moderationError("RATE_LIMITED");
   if (status === 403) return moderationError("ADMIN_ONLY");
   if (status === 404) return moderationError("NOT_FOUND");
   if (status === 400 || status === 422) return moderationError("INVALID");

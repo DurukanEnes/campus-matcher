@@ -35,6 +35,7 @@ export type ProfileErrorCode =
   | "UNKNOWN_CATEGORY"
   | "INVALID_PROFILE"
   | "NETWORK"
+  | "RATE_LIMITED"
   | "UNKNOWN";
 
 export class ProfileError extends Error {
@@ -155,6 +156,7 @@ export function toProfileError(error: unknown): ProfileError {
   const { status, data } = error.response;
   const code = (data as { detail?: { code?: string } } | undefined)?.detail?.code;
   if (status === 401) return new ProfileError("SESSION_EXPIRED", "Your session has ended. Sign in again.");
+  if (status === 429) return new ProfileError("RATE_LIMITED", "Too many requests. Wait a moment and try again.");
   if (code === "DISPLAY_NAME_REQUIRED") return new ProfileError("DISPLAY_NAME_REQUIRED", "Add your name.", "name");
   if (code === "UNKNOWN_CATEGORY") {
     return new ProfileError("UNKNOWN_CATEGORY", "One of the activity preferences isn’t available any more.");
