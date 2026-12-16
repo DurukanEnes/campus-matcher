@@ -26,6 +26,13 @@ describe("routeForNotification", () => {
     });
   });
 
+  test("a request response names its post, so a cancelled match of an own post opens Incoming", () => {
+    expect(routeForNotification({ type: "REQUEST_RESPONSE", request_id: "5", activity_id: "11", status: "CANCELLED" })).toEqual({
+      name: "Requests",
+      params: { tab: "Sent", activityId: "11" },
+    });
+  });
+
   test("a new message opens the chat of its join request", () => {
     expect(routeForNotification({ type: "MESSAGE", request_id: "request-demo" })).toEqual({
       name: "Chat",

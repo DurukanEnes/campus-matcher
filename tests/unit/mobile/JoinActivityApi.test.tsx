@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { Alert, type AlertButton } from "react-native";
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
 import { JoinActivityProvider } from "../../../mobile/src/joinActivity/JoinActivityContext";
 import {
@@ -31,10 +32,21 @@ jest.mock("@react-navigation/native", () => ({
   },
 }));
 
+const alertSpy = jest.spyOn(Alert, "alert");
+
 beforeEach(() => {
   mockNavigate.mockClear();
+  alertSpy.mockClear();
   mockParams = undefined;
 });
+
+/** Presses a button of the last native Alert, as the user would on the device. */
+async function pressAlertButton(text: string) {
+  const buttons = (alertSpy.mock.calls.at(-1)?.[2] ?? []) as AlertButton[];
+  const button = buttons.find((item) => item.text === text);
+  if (!button) throw new Error(`No alert button "${text}"`);
+  await act(async () => button.onPress?.());
+}
 
 const TODAY = new Date(2026, 11, 8, 10, 0);
 const today = () => TODAY;
@@ -84,7 +96,12 @@ function fakeBackend() {
         .filter((request) => request.activity_id === activityId)
         .map((request) => {
           const person = people.find((item) => item.id === request.requester_id)!;
-          return { ...request, requester_profile: { full_name: person.name, faculty: null, department: person.department } };
+          const { status: _status, note: _note, ...post } = posts.find((item) => item.id === activityId)!;
+          return {
+            ...request,
+            activity: { ...post, owner_name: people.find((item) => item.id === post.owner_id)!.name },
+            requester_profile: { full_name: person.name, faculty: null, department: person.department },
+          };
         }),
     ),
     getSentRequests: jest.fn(async () =>
@@ -116,6 +133,19 @@ function fakeBackend() {
       requests.unshift(request);
       return request;
     }),
+    withdrawRequest: jest.fn(async (requestId) => {
+      const index = requests.findIndex((item) => item.id === requestId && item.requester_id === viewerId);
+      if (index < 0) throw joinActivityError("not-found");
+      if (requests[index].status !== "PENDING") throw joinActivityError("REQUEST_NOT_PENDING");
+      requests.splice(index, 1);
+    }),
+    cancelMatch: jest.fn(async (matchId) => {
+      const request = requests.find((item) => item.match_id === matchId);
+      if (!request || request.status !== "ACCEPTED") throw joinActivityError("MATCH_NOT_ACTIVE");
+      request.status = "CANCELLED";
+      request.match_id = null;
+      posts.find((post) => post.id === request.activity_id)!.status = "OPEN";
+    }),
     acceptRequest: jest.fn(async (requestId) => {
       const request = requests.find((item) => item.id === requestId)!;
       for (const other of requests) {
@@ -123,6 +153,7 @@ function fakeBackend() {
           other.status = other.id === requestId ? "ACCEPTED" : "REJECTED";
         }
       }
+      request.match_id = 500 + requestId;
       posts.find((post) => post.id === request.activity_id)!.status = "MATCHED";
     }),
     rejectRequest: jest.fn(async (requestId) => {
@@ -133,18 +164,16 @@ function fakeBackend() {
   return { posts, requests, serviceFor };
 }
 
-const renderAs = (
-  me: typeof ECE,
-  service: JoinActivityService,
-  screens: React.ReactNode,
-) =>
-  render(
-    <PrototypeProvider>
-      <JoinActivityProvider service={service} me={me} today={today}>
-        {screens}
-      </JoinActivityProvider>
-    </PrototypeProvider>,
-  );
+const renderTree = (me: typeof ECE, service: JoinActivityService, screens: React.ReactNode) => (
+  <PrototypeProvider>
+    <JoinActivityProvider service={service} me={me} today={today}>
+      {screens}
+    </JoinActivityProvider>
+  </PrototypeProvider>
+);
+
+const renderAs = (me: typeof ECE, service: JoinActivityService, screens: React.ReactNode) =>
+  render(renderTree(me, service, screens));
 
 const plans = (count: number) => `${count} ${count === 1 ? "plan" : "plans"}`;
 
@@ -487,6 +516,144 @@ test("WBS-5.3b done: a member finds a post with filters, sends a request, and th
   expect(backend.requests[0].status).toBe("ACCEPTED");
 });
 
+describe("changing plans (FR-26, FR-27, US-17)", () => {
+  /** Ece asked to join Ada's gym post at 18:30 today; it is 10:00 now. */
+  async function withRequest(accepted: boolean) {
+    const backend = fakeBackend();
+    const request = await backend.serviceFor(ECE.id).sendJoinRequest(11, "Hi! Mind if I join?");
+    if (accepted) await backend.serviceFor(ADA.id).acceptRequest(request.id);
+    return { backend, request };
+  }
+
+  test("a requester withdraws a pending request after confirming", async () => {
+    const { backend, request } = await withRequest(false);
+    const service = backend.serviceFor(ECE.id);
+    mockParams = { tab: "Sent" };
+    await renderAs(ECE, service, <RequestsScreen />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Withdraw request" }));
+    expect(alertSpy).toHaveBeenCalledWith("Withdraw your request?", expect.any(String), expect.any(Array));
+    await pressAlertButton("Keep it");
+    expect(service.withdrawRequest).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Withdraw request" }));
+    await pressAlertButton("Withdraw");
+
+    expect(service.withdrawRequest).toHaveBeenCalledWith(request.id);
+    expect(await screen.findByText("No sent requests yet.")).toBeTruthy();
+    expect(backend.requests).toHaveLength(0);
+  });
+
+  test("withdrawing the last request while the list reloads doesn't leave it loading", async () => {
+    const { backend } = await withRequest(false);
+    const service = backend.serviceFor(ECE.id);
+    mockParams = { tab: "Sent" };
+    const tree = () => renderTree(ECE, service, <RequestsScreen />);
+    const view = await render(tree());
+    await fireEvent.press(await screen.findByRole("button", { name: "Withdraw request" }));
+    // The member comes back to the screen; this reload is still running when the withdrawal ends.
+    service.getSentRequests.mockReturnValueOnce(new Promise(() => undefined));
+    mockParams = { tab: "Sent" };
+    await view.rerender(tree());
+
+    await pressAlertButton("Withdraw");
+
+    expect(await screen.findByText("No sent requests yet.")).toBeTruthy();
+    expect(screen.queryByText("Loading your requests…")).toBeNull();
+  });
+
+  test("a request answered meanwhile can't be withdrawn, and the list shows the answer", async () => {
+    const { backend, request } = await withRequest(false);
+    const service = backend.serviceFor(ECE.id);
+    mockParams = { tab: "Sent" };
+    await renderAs(ECE, service, <RequestsScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Withdraw request" }));
+    await backend.serviceFor(ADA.id).rejectRequest(request.id);
+
+    await pressAlertButton("Withdraw");
+
+    expect(await screen.findByText("This request was already answered.")).toBeTruthy();
+    expect(await screen.findByText("DECLINED")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Withdraw request" })).toBeNull();
+  });
+
+  test("the owner cancels a match: the requester is told and the post opens again", async () => {
+    const { backend, request } = await withRequest(true);
+    const service = backend.serviceFor(ADA.id);
+    await renderAs(ADA, service, <RequestsScreen />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Cancel match" }));
+    expect(alertSpy).toHaveBeenLastCalledWith(
+      "Cancel this match?",
+      "Ece Yılmaz is told, and your plan is open for new requests again.",
+      expect.any(Array),
+    );
+    await pressAlertButton("Cancel match");
+
+    expect(service.cancelMatch).toHaveBeenCalledWith(500 + request.id);
+    expect(await screen.findByText("CANCELLED")).toBeTruthy();
+    expect(screen.getByText("This match was cancelled.")).toBeTruthy();
+    expect(backend.posts[0].status).toBe("OPEN");
+  });
+
+  test("the requester cancels a match and can ask to join the open post again", async () => {
+    const { backend } = await withRequest(true);
+    const service = backend.serviceFor(ECE.id);
+    mockParams = { tab: "Sent", activityId: "11" };
+    await renderAs(ECE, service, <><RequestsScreen /><ActivityDetailScreen /></>);
+    await screen.findByText("You’re matched for this plan.");
+    expect(screen.getByText("This plan is already matched")).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel match" }));
+    expect(alertSpy.mock.calls.at(-1)?.[1]).toBe("Ada Demir is told, and the plan is open for others again.");
+    await pressAlertButton("Cancel match");
+
+    expect(await screen.findByText("This match was cancelled.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Send join request/ })).toBeTruthy();
+  });
+
+  test("the notification of a cancelled match opens Incoming for the owner and Sent for the requester", async () => {
+    const { backend } = await withRequest(true);
+    await backend.serviceFor(ECE.id).cancelMatch(backend.requests[0].match_id!);
+    const isSelected = (name: string) => screen.getByRole("button", { name }).props.accessibilityState.selected;
+
+    mockParams = { tab: "Sent", activityId: "11" };
+    const owner = await renderAs(ADA, backend.serviceFor(ADA.id), <RequestsScreen />);
+    expect(await screen.findByText("This match was cancelled.")).toBeTruthy();
+    expect(isSelected("Incoming")).toBe(true);
+    // The member can still open the other tab afterwards.
+    await fireEvent.press(screen.getByRole("button", { name: "Sent" }));
+    expect(await screen.findByText("No sent requests yet.")).toBeTruthy();
+    expect(isSelected("Sent")).toBe(true);
+    await owner.unmount();
+
+    await renderAs(ECE, backend.serviceFor(ECE.id), <RequestsScreen />);
+    expect(await screen.findByText("This match was cancelled.")).toBeTruthy();
+    expect(isSelected("Sent")).toBe(true);
+  });
+
+  test("a match can't be cancelled once the plan has started", async () => {
+    const { backend } = await withRequest(true);
+    backend.posts[0].start_time = "09:30:00";
+    await renderAs(ADA, backend.serviceFor(ADA.id), <RequestsScreen />);
+
+    expect(await screen.findByText("You’re matched for this plan.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel match" })).toBeNull();
+  });
+
+  test("a refused cancellation shows the reason and reloads the list", async () => {
+    const { backend } = await withRequest(true);
+    const service = backend.serviceFor(ADA.id);
+    service.cancelMatch.mockRejectedValueOnce(joinActivityError("ACTIVITY_STARTED"));
+    await renderAs(ADA, service, <RequestsScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Cancel match" }));
+    await pressAlertButton("Cancel match");
+
+    expect(await screen.findByText("This plan has already started, so the match can’t be cancelled.")).toBeTruthy();
+    expect(service.getMyActivities).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("API client", () => {
   const ok = <T,>(data: T) => Promise.resolve({ data } as AxiosResponse<T>);
 
@@ -517,6 +684,17 @@ describe("API client", () => {
     expect(client.post).toHaveBeenNthCalledWith(3, "/requests/6/reject");
   });
 
+  test("uses the withdraw and cancel endpoints", async () => {
+    const client = { get: jest.fn(), post: jest.fn(() => ok({})), delete: jest.fn(() => ok({})) };
+    const service = createJoinActivityService(client);
+
+    await service.withdrawRequest(5);
+    await service.cancelMatch(9);
+
+    expect(client.delete).toHaveBeenCalledWith("/requests/5");
+    expect(client.post).toHaveBeenCalledWith("/matches/9/cancel");
+  });
+
   test("reads a host's name from their public profile", async () => {
     const client = {
       get: jest.fn(() => ok({ user_id: 2, display_name: null, faculty: "Faculty of Science", department: null })),
@@ -532,6 +710,10 @@ describe("API client", () => {
     expect(toJoinActivityError(httpError(403, "CANNOT_REQUEST_OWN_ACTIVITY")).code).toBe("own-post");
     expect(toJoinActivityError(httpError(403, "JOIN_REQUEST_NOT_ALLOWED")).code).toBe("not-found");
     expect(toJoinActivityError(httpError(404, "ACTIVITY_NOT_FOUND")).code).toBe("not-found");
+    expect(toJoinActivityError(httpError(409, "ACTIVITY_STARTED")).code).toBe("ACTIVITY_STARTED");
+    expect(toJoinActivityError(httpError(409, "MATCH_NOT_ACTIVE")).code).toBe("MATCH_NOT_ACTIVE");
+    expect(toJoinActivityError(httpError(404, "MATCH_NOT_FOUND")).code).toBe("MATCH_NOT_ACTIVE");
+    expect(toJoinActivityError(httpError(429, "RATE_LIMITED")).message).toBe("Too many requests. Wait a moment and try again.");
     expect(toJoinActivityError(httpError(401)).code).toBe("SESSION_EXPIRED");
     expect(toJoinActivityError(httpError(422)).code).toBe("INVALID_REQUEST");
     expect(toJoinActivityError(new AxiosError("Network Error", "ERR_NETWORK")).code).toBe("NETWORK");
