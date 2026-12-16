@@ -60,6 +60,8 @@ export type JoinRequest = {
   message: string;
   status: RequestStatus;
   direction: "incoming" | "outgoing";
+  /** The chat of the request (API mode, WBS-6.2b); every request has one. */
+  chatId?: string;
 };
 
 export type Profile = {

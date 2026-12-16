@@ -55,6 +55,7 @@ export type JoinRequestBody = {
   status: "PENDING" | "ACCEPTED" | "REJECTED" | "CANCELLED";
   created_at: string;
   responded_at: string | null;
+  chat_id?: number | null;
   activity?: RequestActivityBody;
 };
 
@@ -206,6 +207,7 @@ export function fromIncomingRequest(body: IncomingJoinRequestBody): JoinRequest 
     message: body.request_message,
     status: requestStatus[body.status],
     direction: "incoming",
+    ...(body.chat_id != null ? { chatId: String(body.chat_id) } : {}),
   };
 }
 
@@ -220,6 +222,7 @@ export function fromSentRequest(body: JoinRequestBody, me: { name: string; depar
     message: body.request_message,
     status: requestStatus[body.status],
     direction: "outgoing",
+    ...(body.chat_id != null ? { chatId: String(body.chat_id) } : {}),
   };
 }
 

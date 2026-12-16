@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useChat } from "../chat/ChatContext";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useChat, useChatApi, type ChatApi } from "../chat/ChatContext";
 import { chatState, firstMessage, formatClock, validateMessage } from "../chat/chatRules";
+import { ChatConnection, type ChatView } from "../chat/chatService";
 import { Avatar, Button, Page, PageHeader, Tag } from "../components/DesignSystem";
-import { usePrototypeData, type RequestStatus } from "../prototype/PrototypeData";
+import { useJoinActivityApi, type JoinActivityApi } from "../joinActivity/JoinActivityContext";
+import { usePrototypeData, type Activity, type JoinRequest, type RequestStatus } from "../prototype/PrototypeData";
 import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, radii, spacing, typography } from "../theme/tokens";
@@ -21,7 +23,135 @@ const statusTags: Record<RequestStatus, string> = {
   cancelled: "CANCELLED",
 };
 
+type Bubble = { key: string; text: string; mine: boolean; time: string };
+
 export default function ChatScreen({ now = () => new Date() }: { now?: () => Date }) {
+  const chatApi = useChatApi();
+  const joinApi = useJoinActivityApi();
+  // WBS-6.2b: with the API the chat uses the chat service; in demo mode it keeps the demo messages.
+  if (chatApi && joinApi) return <ApiChat chatApi={chatApi} joinApi={joinApi} />;
+  return <DemoChat now={now} />;
+}
+
+// ---- API mode -------------------------------------------------------------------
+
+const initialView: ChatView = { status: "loading", canWrite: false, messages: [], error: null };
+
+/** One ChatConnection per open chat; it is closed when the screen closes. */
+function useChatConnection({ service, meId }: ChatApi, chatId: string | undefined) {
+  const [view, setView] = useState<ChatView>(initialView);
+  const connection = useRef<ChatConnection | null>(null);
+
+  useEffect(() => {
+    if (!chatId) return;
+    const chat = new ChatConnection({ chatId: Number(chatId), meId, service, onChange: setView });
+    connection.current = chat;
+    setView(initialView);
+    chat.start();
+    return () => {
+      chat.stop();
+      connection.current = null;
+    };
+  }, [chatId, meId, service]);
+
+  return { view, connection };
+}
+
+function readOnlyCopy(request: JoinRequest | undefined): string {
+  if (request?.status === "cancelled") return "This match was cancelled. The chat is read-only.";
+  if (request?.status === "declined") return "This request was declined. The chat is read-only.";
+  return "You can’t send messages in this chat anymore.";
+}
+
+function ApiChat({ chatApi, joinApi }: { chatApi: ChatApi; joinApi: JoinActivityApi }) {
+  const navigation = useNavigation<Navigation>();
+  const { params } = useRoute<ChatRoute>();
+  const { incoming, sent, activities, loadIncoming, loadSent } = joinApi;
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string>();
+
+  // The request may be new (a notification) or its status may have changed: read both lists.
+  useEffect(() => {
+    loadIncoming();
+    loadSent();
+  }, [loadIncoming, loadSent]);
+
+  const request = [...incoming.requests, ...sent.requests].find((item) => item.id === params.requestId);
+  const activity: Activity | undefined = request ? activities[request.activityId] : undefined;
+  const listsLoaded = [incoming.status, sent.status].every((status) => status === "ready" || status === "error");
+  const chatId = params.chatId ?? request?.chatId;
+  const { view, connection } = useChatConnection(chatApi, chatId);
+
+  if ((!chatId && listsLoaded) || view.status === "ended") return <EndedChat />;
+  if (view.status === "unavailable") {
+    return <EndedChat title="This chat is no longer available" copy="You can’t open this chat anymore." />;
+  }
+
+  const iAmOwner = request?.direction === "incoming";
+  const otherName = request ? (iAmOwner ? request.requester : activity?.host ?? "Activity chat") : "Activity chat";
+  const otherInitials = (iAmOwner ? request?.initials : activity?.initials) ?? "?";
+  const bubbles = view.messages.map<Bubble>((item) => ({
+    key: item.key,
+    text: item.text,
+    mine: item.mine,
+    time: item.pending || !item.createdAt ? "Sending…" : formatClock(new Date(item.createdAt)),
+  }));
+  const canSend = draft.trim().length > 0;
+  const loading = !chatId || view.status === "loading";
+
+  const send = () => {
+    if (!canSend || !connection.current) return;
+    const problem = connection.current.send(draft);
+    setError(problem);
+    if (!problem) setDraft("");
+  };
+
+  let footer: React.ReactNode = null;
+  if (view.status === "error") {
+    footer = (
+      <View style={styles.failed}>
+        <Text accessibilityRole="alert" style={styles.error}>
+          {view.error}
+        </Text>
+        <Button label="Try again" variant="secondary" onPress={() => connection.current?.retry()} />
+      </View>
+    );
+  } else if (!loading && !view.canWrite) {
+    footer = <ReadOnlyNotice text={readOnlyCopy(request)} />;
+  } else if (!loading) {
+    footer = (
+      <Composer
+        draft={draft}
+        error={error}
+        canSend={canSend}
+        onChange={(value) => {
+          setDraft(value);
+          setError(undefined);
+        }}
+        onSend={send}
+      />
+    );
+  }
+
+  return (
+    <ChatLayout
+      title={otherName}
+      activity={activity}
+      status={request?.status}
+      otherName={otherName}
+      otherInitials={otherInitials}
+      bubbles={bubbles}
+      loading={loading}
+      notice={view.status === "reconnecting" ? "Reconnecting…" : undefined}
+      footer={footer}
+      onBack={() => navigation.goBack()}
+    />
+  );
+}
+
+// ---- Demo mode (WBS-6.2a) -----------------------------------------------------------
+
+function DemoChat({ now }: { now: () => Date }) {
   const navigation = useNavigation<Navigation>();
   const { params } = useRoute<ChatRoute>();
   const { activities, requests } = usePrototypeData();
@@ -33,24 +163,12 @@ export default function ChatScreen({ now = () => new Date() }: { now?: () => Dat
   const activity = activities.find((item) => item.id === request?.activityId);
   const state = chatState(request, activity);
 
-  if (!request || !activity || state === "ended") {
-    return (
-      <Page showTabs={false} scrollable={false}>
-        <PageHeader title="Activity chat" onBack={() => navigation.goBack()} />
-        <View style={styles.ended}>
-          <Text style={styles.endedGlyph}>☾</Text>
-          <Text style={styles.endedTitle}>This activity has ended</Text>
-          <Text style={styles.endedCopy}>Activities, requests, and chats are deleted at 23:59 on the planned day.</Text>
-          <Button label="Back to Home" variant="secondary" onPress={() => openTab(navigation, "Home")} />
-        </View>
-      </Page>
-    );
-  }
+  if (!request || !activity || state === "ended") return <EndedChat />;
 
   const iAmOwner = request.direction === "incoming";
   const otherName = iAmOwner ? request.requester : activity.host;
   const otherInitials = iAmOwner ? request.initials : activity.initials;
-  const messages = [firstMessage(request), ...sentMessages(request.id)];
+  const bubbles = [firstMessage(request), ...sentMessages(request.id)].map<Bubble>((item) => ({ ...item, key: item.id }));
   const canSend = draft.trim().length > 0;
 
   const send = () => {
@@ -63,25 +181,115 @@ export default function ChatScreen({ now = () => new Date() }: { now?: () => Dat
   };
 
   return (
-    <Page showTabs={false} scrollable={false} avoidKeyboard>
-      <PageHeader title={otherName} subtitle={`${activity.category} · ${activity.venue}`} onBack={() => navigation.goBack()} />
-      <View style={styles.activityBanner}>
-        <Text style={styles.activityGlyph}>✳</Text>
-        <View style={styles.activityText}>
-          <Text style={styles.activityTitle}>{activity.date} · {activity.time}</Text>
-          <Text style={styles.activitySubtitle}>{activity.venue}</Text>
-        </View>
-        <Tag label={statusTags[request.status]} />
+    <ChatLayout
+      title={otherName}
+      activity={activity}
+      status={request.status}
+      otherName={otherName}
+      otherInitials={otherInitials}
+      bubbles={bubbles}
+      footer={
+        state === "read-only" ? (
+          <ReadOnlyNotice text={readOnlyCopy(request)} />
+        ) : (
+          <Composer
+            draft={draft}
+            error={error}
+            canSend={canSend}
+            onChange={(value) => {
+              setDraft(value);
+              setError(undefined);
+            }}
+            onSend={send}
+          />
+        )
+      }
+      onBack={() => navigation.goBack()}
+    />
+  );
+}
+
+// ---- Shared parts -------------------------------------------------------------------
+
+function EndedChat({
+  title = "This activity has ended",
+  copy = "Activities, requests, and chats are deleted at 23:59 on the planned day.",
+}: {
+  title?: string;
+  copy?: string;
+}) {
+  const navigation = useNavigation<Navigation>();
+  return (
+    <Page showTabs={false} scrollable={false}>
+      <PageHeader title="Activity chat" onBack={() => navigation.goBack()} />
+      <View style={styles.ended}>
+        <Text style={styles.endedGlyph}>☾</Text>
+        <Text style={styles.endedTitle}>{title}</Text>
+        <Text style={styles.endedCopy}>{copy}</Text>
+        <Button label="Back to Home" variant="secondary" onPress={() => openTab(navigation, "Home")} />
       </View>
+    </Page>
+  );
+}
+
+function ChatLayout({
+  title,
+  activity,
+  status,
+  otherName,
+  otherInitials,
+  bubbles,
+  loading = false,
+  notice,
+  footer,
+  onBack,
+}: {
+  title: string;
+  activity: Activity | undefined;
+  status: RequestStatus | undefined;
+  otherName: string;
+  otherInitials: string;
+  bubbles: Bubble[];
+  loading?: boolean;
+  notice?: string;
+  footer: React.ReactNode;
+  onBack: () => void;
+}) {
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  return (
+    <Page showTabs={false} scrollable={false} avoidKeyboard>
+      <PageHeader title={title} subtitle={activity ? `${activity.category} · ${activity.venue}` : undefined} onBack={onBack} />
+      {activity ? (
+        <View style={styles.activityBanner}>
+          <Text style={styles.activityGlyph}>✳</Text>
+          <View style={styles.activityText}>
+            <Text style={styles.activityTitle}>{activity.date} · {activity.time}</Text>
+            <Text style={styles.activitySubtitle}>{activity.venue}</Text>
+          </View>
+          {status ? <Tag label={statusTags[status]} /> : null}
+        </View>
+      ) : null}
       <View style={styles.chatNotice}>
         <Text style={styles.noticeGlyph}>◎</Text>
         <Text style={styles.noticeText}>Agree on an exact meeting point here. No location sharing.</Text>
       </View>
-      <ScrollView style={styles.messages} contentContainerStyle={styles.messageList} showsVerticalScrollIndicator={false}>
-        <Text style={styles.dayDivider}>{activity.date.toUpperCase()}</Text>
-        {messages.map((message) => (
+      {notice ? (
+        <Text accessibilityRole="alert" style={styles.reconnecting}>
+          {notice}
+        </Text>
+      ) : null}
+      <ScrollView
+        ref={scroll}
+        style={styles.messages}
+        contentContainerStyle={styles.messageList}
+        showsVerticalScrollIndicator={false}
+        onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}
+      >
+        {activity ? <Text style={styles.dayDivider}>{activity.date.toUpperCase()}</Text> : null}
+        {loading ? <ActivityIndicator accessibilityLabel="Loading messages" color={colors.primary} /> : null}
+        {bubbles.map((message) => (
           <View
-            key={message.id}
+            key={message.key}
             accessible
             accessibilityLabel={`${message.mine ? "You" : otherName}: ${message.text}`}
             style={[styles.messageRow, message.mine ? styles.mineRow : null]}
@@ -94,48 +302,63 @@ export default function ChatScreen({ now = () => new Date() }: { now?: () => Dat
           </View>
         ))}
       </ScrollView>
-      {state === "read-only" ? (
-        <View style={styles.readOnly}>
-          <Text style={styles.readOnlyText}>
-            {request.status === "cancelled" ? "This match was cancelled." : "This request was declined."} The chat is read-only.
-          </Text>
-        </View>
-      ) : (
-        <>
-          {error ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-          ) : null}
-          <View style={styles.composer}>
-            <TextInput
-              accessibilityLabel="Chat message"
-              onChangeText={(value) => {
-                setDraft(value);
-                setError(undefined);
-              }}
-              onSubmitEditing={send}
-              placeholder="Write a message…"
-              placeholderTextColor={colors.muted}
-              returnKeyType="send"
-              style={styles.input}
-              value={draft}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Send message"
-              accessibilityState={{ disabled: !canSend }}
-              disabled={!canSend}
-              onPress={send}
-              style={[styles.sendButton, canSend ? null : styles.sendDisabled]}
-            >
-              <Text style={styles.sendGlyph}>↑</Text>
-            </Pressable>
-          </View>
-        </>
-      )}
+      {footer}
       <Text style={styles.expiry}>Activity, requests, and chat are cleared at 23:59 on the planned day.</Text>
     </Page>
+  );
+}
+
+function ReadOnlyNotice({ text }: { text: string }) {
+  return (
+    <View style={styles.readOnly}>
+      <Text style={styles.readOnlyText}>{text}</Text>
+    </View>
+  );
+}
+
+function Composer({
+  draft,
+  error,
+  canSend,
+  onChange,
+  onSend,
+}: {
+  draft: string;
+  error: string | undefined;
+  canSend: boolean;
+  onChange: (value: string) => void;
+  onSend: () => void;
+}) {
+  return (
+    <>
+      {error ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+      <View style={styles.composer}>
+        <TextInput
+          accessibilityLabel="Chat message"
+          onChangeText={onChange}
+          onSubmitEditing={onSend}
+          placeholder="Write a message…"
+          placeholderTextColor={colors.muted}
+          returnKeyType="send"
+          style={styles.input}
+          value={draft}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
+          accessibilityState={{ disabled: !canSend }}
+          disabled={!canSend}
+          onPress={onSend}
+          style={[styles.sendButton, canSend ? null : styles.sendDisabled]}
+        >
+          <Text style={styles.sendGlyph}>↑</Text>
+        </Pressable>
+      </View>
+    </>
   );
 }
 
@@ -167,6 +390,8 @@ const styles = StyleSheet.create({
   sendDisabled: { opacity: 0.4 },
   sendGlyph: { color: colors.surface, fontSize: 20, fontWeight: "700", marginTop: -2 },
   expiry: { color: colors.muted, fontSize: 10, lineHeight: 15, textAlign: "center", paddingTop: spacing.md },
+  reconnecting: { color: colors.muted, fontSize: typography.caption, textAlign: "center", paddingTop: spacing.sm },
+  failed: { gap: spacing.sm, alignItems: "center" },
   readOnly: { padding: spacing.lg, borderRadius: radii.md, backgroundColor: colors.dangerSoft },
   readOnlyText: { color: colors.danger, fontSize: typography.label, textAlign: "center" },
   ended: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md, paddingHorizontal: spacing.xl },

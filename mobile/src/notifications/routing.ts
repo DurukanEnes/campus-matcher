@@ -11,6 +11,7 @@ export type NotificationRoute =
 export function routeForNotification(data: Record<string, unknown> | undefined): NotificationRoute | undefined {
   const type = data?.type;
   const requestId = typeof data?.request_id === "string" ? data.request_id : undefined;
+  const chatId = typeof data?.chat_id === "string" ? data.chat_id : undefined;
 
   switch (type) {
     case "JOIN_REQUEST":
@@ -18,7 +19,9 @@ export function routeForNotification(data: Record<string, unknown> | undefined):
     case "REQUEST_RESPONSE":
       return { name: "Requests", params: { tab: "Sent" } };
     case "MESSAGE":
-      return requestId ? { name: "Chat", params: { requestId } } : { name: "Requests", params: undefined };
+      return requestId
+        ? { name: "Chat", params: chatId ? { requestId, chatId } : { requestId } }
+        : { name: "Requests", params: undefined };
     default:
       return undefined;
   }
