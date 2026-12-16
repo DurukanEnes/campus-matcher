@@ -2,7 +2,10 @@ export type RootStackParamList = {
   Welcome: undefined;
   Register: undefined;
   VerifyEmail: { email: string };
-  Login: undefined;
+  /** After a password reset (FR-24) the address is filled in and the change is confirmed. */
+  Login: { email?: string; passwordReset?: boolean } | undefined;
+  ForgotPassword: { email?: string } | undefined;
+  ResetPassword: { email: string };
   Home: undefined;
   ActivityFeed: undefined;
   ActivityDetail: { activityId: string };
@@ -14,6 +17,7 @@ export type RootStackParamList = {
   MemberProfile: { memberId: string };
   Profile: undefined;
   EditProfile: undefined;
+  DeleteAccount: undefined;
   Safety: undefined;
   AdminReports: undefined;
 };

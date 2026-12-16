@@ -1,11 +1,12 @@
 // Authentication against the CampusMatcher API (WBS-2.3b): the endpoints of
-// WBS-2.1 (registration, e-mail verification) and WBS-2.2 (login, refresh, logout).
+// WBS-2.1 (registration, e-mail verification) and WBS-2.2 (login, refresh, logout),
+// and since WBS-2.5 the password reset and login lock of WBS-2.4 and account deletion (WBS-5.4).
 
 import { isAxiosError, type AxiosInstance } from "axios";
 import { apiClient } from "../api/client";
 import { AuthError, type AuthErrorCode, type AuthService, type AuthSession } from "./types";
 
-export type AuthHttpClient = Pick<AxiosInstance, "post">;
+export type AuthHttpClient = Pick<AxiosInstance, "post" | "delete">;
 
 /** TokenResponse of the API (app/auth/schemas.py). */
 type TokenResponse = {
@@ -25,6 +26,9 @@ const KNOWN_CODES: ReadonlySet<AuthErrorCode> = new Set<AuthErrorCode>([
   "TOO_MANY_ATTEMPTS",
   "CODE_RATE_LIMITED",
   "INVALID_CREDENTIALS",
+  "LOGIN_LOCKED",
+  "RATE_LIMITED",
+  "ACCOUNT_DELETION_UNAVAILABLE",
   "EMAIL_NOT_VERIFIED",
   "ACCOUNT_SUSPENDED",
 ]);
@@ -97,6 +101,23 @@ export function createApiAuthService(client: AuthHttpClient = apiClient, now: ()
 
     async refresh(refreshToken) {
       return toSession(await call<TokenResponse>("/auth/refresh", { refresh_token: refreshToken }, { refresh: true }), now());
+    },
+
+    async requestPasswordReset(email) {
+      await call<void>("/auth/password-reset/request", { email });
+    },
+
+    async confirmPasswordReset(email, code, newPassword) {
+      await call<void>("/auth/password-reset/confirm", { email, code, new_password: newPassword });
+    },
+
+    async deleteAccount(_user, password) {
+      // The shared client adds the access token; a wrong password answers 401 INVALID_CREDENTIALS.
+      try {
+        await client.delete("/me", { data: { password } });
+      } catch (error) {
+        throw toAuthError(error);
+      }
     },
 
     async logout(refreshToken) {

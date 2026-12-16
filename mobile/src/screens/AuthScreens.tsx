@@ -5,6 +5,8 @@ import { StyleSheet, Text } from "react-native";
 import { useAuth } from "../auth/AuthContext";
 import { AuthError, type AuthErrorCode } from "../auth/types";
 import {
+  isItuEmail,
+  isValidPassword,
   normalizeEmail,
   PASSWORD_RULE,
   validateLogin,
@@ -33,6 +35,9 @@ const errorMessages: Record<AuthErrorCode, string> = {
   TOO_MANY_ATTEMPTS: "Too many wrong codes. Request a new code.",
   CODE_RATE_LIMITED: "Wait a minute before requesting another code.",
   INVALID_CREDENTIALS: "E-mail or password is wrong.",
+  LOGIN_LOCKED: "Too many failed logins. Try again in 15 minutes, or reset your password.",
+  RATE_LIMITED: "Too many requests. Wait a moment and try again.",
+  ACCOUNT_DELETION_UNAVAILABLE: "Account deletion isn’t available right now. Try again later.",
   EMAIL_NOT_VERIFIED: "Verify your e-mail before logging in.",
   ACCOUNT_SUSPENDED: "This account is suspended. You can log in again when the suspension ends.",
   SESSION_EXPIRED: "Your session has ended. Log in again.",
@@ -44,15 +49,29 @@ function errorCode(error: unknown): AuthErrorCode | undefined {
   return error instanceof AuthError ? error.code : undefined;
 }
 
-function messageFor(error: unknown): string {
+/** The message for an authentication error, with the wait time when the server sends one. */
+export function authErrorMessage(error: unknown): string {
   if (!(error instanceof AuthError)) return unexpectedError;
-  if (error.code === "CODE_RATE_LIMITED" && error.retryAfterSeconds) {
-    return `Wait ${error.retryAfterSeconds} seconds before requesting another code.`;
+  const wait = error.retryAfterSeconds;
+  if (error.code === "CODE_RATE_LIMITED" && wait) {
+    return `Wait ${wait} seconds before requesting another code.`;
   }
+  if (error.code === "LOGIN_LOCKED" && wait) {
+    const minutes = Math.ceil(wait / 60);
+    return `Too many failed logins. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or reset your password.`;
+  }
+  if (error.code === "RATE_LIMITED" && wait) return `Too many requests. Wait ${wait} seconds and try again.`;
   return errorMessages[error.code];
 }
 
+const messageFor = authErrorMessage;
+
 const goHome = (navigation: Navigation) => navigation.reset({ index: 0, routes: [{ name: "Home" }] });
+
+/** FR-01: the rule is shown before it is broken; an error under the field replaces it. */
+function PasswordHint({ hidden }: { hidden: boolean }) {
+  return hidden ? null : <Text style={styles.hint}>{PASSWORD_RULE}</Text>;
+}
 
 function FormMessage({ text, tone = "error" }: { text?: string; tone?: "error" | "info" }) {
   if (!text) return null;
@@ -100,6 +119,7 @@ export function RegisterScreen() {
       <Field label="Your name" value={form.displayName} onChangeText={update("displayName")} placeholder="How should we call you?" error={errors.displayName} />
       <Field label="İTÜ e-mail" value={form.email} onChangeText={update("email")} placeholder="name@itu.edu.tr" keyboardType="email-address" error={errors.email} />
       <Field label="Password" value={form.password} onChangeText={update("password")} placeholder="At least 8 characters" secureTextEntry error={errors.password} />
+      <PasswordHint hidden={Boolean(errors.password)} />
       <FormMessage text={formError} />
       <Button label={submitting ? "Creating account…" : "Continue to verification"} onPress={submit} disabled={submitting} />
       <Text accessibilityRole="link" style={styles.switch} onPress={() => navigation.navigate("Login")}>
@@ -160,11 +180,18 @@ export function VerifyEmailScreen() {
 
 export function LoginScreen() {
   const navigation = useNavigation<Navigation>();
+  const { params } = useRoute<RouteProp<RootStackParamList, "Login">>();
   const { mode, service, signIn } = useAuth();
-  const [form, setForm] = useState<LoginInput>({ email: "", password: "" });
+  const [form, setForm] = useState<LoginInput>({ email: params?.email ?? "", password: "" });
   const [errors, setErrors] = useState<FieldErrors<LoginInput>>({});
   const [formError, setFormError] = useState<string>();
   const [unverifiedEmail, setUnverifiedEmail] = useState<string>();
+  const [locked, setLocked] = useState(false);
+  const [info, setInfo] = useState(
+    params?.passwordReset ? "Your password was changed. Log in with your new password." : undefined,
+  );
+  const forgotPassword = () =>
+    navigation.navigate("ForgotPassword", form.email.trim() ? { email: normalizeEmail(form.email) } : undefined);
   const [submitting, setSubmitting] = useState(false);
 
   const update = (key: keyof LoginInput) => (value: string) => setForm((current) => ({ ...current, [key]: value }));
@@ -174,6 +201,8 @@ export function LoginScreen() {
     setErrors(fieldErrors);
     setFormError(undefined);
     setUnverifiedEmail(undefined);
+    setLocked(false);
+    setInfo(undefined);
     if (Object.keys(fieldErrors).length > 0) return;
 
     const email = normalizeEmail(form.email);
@@ -184,6 +213,7 @@ export function LoginScreen() {
     } catch (error) {
       setFormError(messageFor(error));
       if (errorCode(error) === "EMAIL_NOT_VERIFIED") setUnverifiedEmail(email);
+      if (errorCode(error) === "LOGIN_LOCKED") setLocked(true);
     } finally {
       setSubmitting(false);
     }
@@ -194,7 +224,12 @@ export function LoginScreen() {
       <PageHeader title="Welcome back" subtitle="Pick up where campus left you" onBack={() => navigation.goBack()} />
       <Field label="İTÜ e-mail" value={form.email} onChangeText={update("email")} placeholder="name@itu.edu.tr" keyboardType="email-address" error={errors.email} />
       <Field label="Password" value={form.password} onChangeText={update("password")} placeholder="Your password" secureTextEntry error={errors.password} />
+      <Text accessibilityRole="link" style={styles.forgot} onPress={forgotPassword}>
+        Forgot your password?
+      </Text>
+      <FormMessage text={info} tone="info" />
       <FormMessage text={formError} />
+      {locked ? <Button label="Reset password" variant="secondary" onPress={forgotPassword} /> : null}
       {unverifiedEmail ? (
         <Button label="Enter verification code" variant="secondary" onPress={() => navigation.navigate("VerifyEmail", { email: unverifiedEmail })} />
       ) : null}
@@ -209,7 +244,112 @@ export function LoginScreen() {
   );
 }
 
+/** FR-24, step 1: the member asks for a reset code. */
+export function ForgotPasswordScreen() {
+  const navigation = useNavigation<Navigation>();
+  const { params } = useRoute<RouteProp<RootStackParamList, "ForgotPassword">>();
+  const { service } = useAuth();
+  const [email, setEmail] = useState(params?.email ?? "");
+  const [emailError, setEmailError] = useState<string>();
+  const [formError, setFormError] = useState<string>();
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async () => {
+    const error = isItuEmail(email) ? undefined : "Enter your @itu.edu.tr address.";
+    setEmailError(error);
+    setFormError(undefined);
+    if (error) return;
+
+    const normalized = normalizeEmail(email);
+    setSubmitting(true);
+    try {
+      await service.requestPasswordReset(normalized);
+      navigation.navigate("ResetPassword", { email: normalized });
+    } catch (requestError) {
+      setFormError(messageFor(requestError));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Page showTabs={false}>
+      <PageHeader title="Forgot your password?" subtitle="We’ll send you a reset code" onBack={() => navigation.goBack()} />
+      <Text style={styles.note}>Enter the @itu.edu.tr address of your account. A six-digit code will be sent to it.</Text>
+      <Field label="İTÜ e-mail" value={email} onChangeText={setEmail} placeholder="name@itu.edu.tr" keyboardType="email-address" error={emailError} />
+      <FormMessage text={formError} />
+      <Button label={submitting ? "Sending…" : "Send reset code"} onPress={submit} disabled={submitting} />
+    </Page>
+  );
+}
+
+/** FR-24, step 2: the code and the new password. A reset ends every session (FR-24). */
+export function ResetPasswordScreen() {
+  const navigation = useNavigation<Navigation>();
+  const { params } = useRoute<RouteProp<RootStackParamList, "ResetPassword">>();
+  const { service } = useAuth();
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [errors, setErrors] = useState<{ code?: string; password?: string }>({});
+  const [formError, setFormError] = useState<string>();
+  const [info, setInfo] = useState<string>();
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async () => {
+    const fieldErrors = {
+      code: validateVerificationCode(code),
+      password: isValidPassword(password) ? undefined : PASSWORD_RULE,
+    };
+    setErrors(fieldErrors);
+    setFormError(undefined);
+    setInfo(undefined);
+    if (fieldErrors.code || fieldErrors.password) return;
+
+    setSubmitting(true);
+    try {
+      await service.confirmPasswordReset(params.email, code.trim(), password);
+      navigation.navigate("Login", { email: params.email, passwordReset: true });
+    } catch (resetError) {
+      const failure = errorCode(resetError);
+      if (failure === "WEAK_PASSWORD") setErrors({ password: errorMessages[failure] });
+      else if (failure === "INVALID_CODE" || failure === "CODE_EXPIRED" || failure === "TOO_MANY_ATTEMPTS") {
+        setErrors({ code: errorMessages[failure] });
+      } else setFormError(messageFor(resetError));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const resend = async () => {
+    setFormError(undefined);
+    setErrors((current) => ({ ...current, code: undefined }));
+    try {
+      await service.requestPasswordReset(params.email);
+      setInfo("A new code is on its way. The previous code no longer works.");
+    } catch (resendError) {
+      setFormError(messageFor(resendError));
+    }
+  };
+
+  return (
+    <Page showTabs={false}>
+      <PageHeader title="Set a new password" subtitle="Use the code from your inbox" onBack={() => navigation.goBack()} />
+      <Text style={styles.note}>If {params.email} has an account, we sent a six-digit code to it.</Text>
+      <Field label="Reset code" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" error={errors.code} />
+      <Field label="New password" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry error={errors.password} />
+      <PasswordHint hidden={Boolean(errors.password)} />
+      <Text style={styles.hint}>You’ll be signed out on every device.</Text>
+      <FormMessage text={info} tone="info" />
+      <FormMessage text={formError} />
+      <Button label={submitting ? "Saving…" : "Set new password"} onPress={submit} disabled={submitting} />
+      <Button label="Send a new code" variant="quiet" onPress={resend} disabled={submitting} />
+    </Page>
+  );
+}
+
 const styles = StyleSheet.create({
+  hint: { color: colors.muted, fontSize: typography.caption, lineHeight: 18, marginTop: -spacing.sm, marginBottom: spacing.lg },
+  forgot: { color: colors.primary, fontSize: typography.label, fontWeight: "600", textAlign: "right", marginTop: -spacing.sm, marginBottom: spacing.lg },
   note: { color: colors.muted, fontSize: typography.label, lineHeight: 21, marginBottom: spacing.xl },
   switch: { color: colors.primary, fontSize: typography.label, fontWeight: "700", textAlign: "center", marginTop: spacing.xl },
   verifyIcon: { color: colors.primary, fontSize: 46, marginVertical: spacing.xl },

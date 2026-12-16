@@ -20,7 +20,8 @@ import RequestsScreen from "../screens/RequestsScreen";
 import ReportScreen from "../screens/ReportScreen";
 import { EditProfileScreen, ProfileScreen } from "../screens/ProfileScreens";
 import { AdminReportsScreen, MemberProfileScreen, SafetyScreen } from "../screens/ModerationScreens";
-import { LoginScreen, RegisterScreen, VerifyEmailScreen } from "../screens/AuthScreens";
+import { DeleteAccountScreen } from "../screens/AccountScreens";
+import { ForgotPasswordScreen, LoginScreen, RegisterScreen, ResetPasswordScreen, VerifyEmailScreen } from "../screens/AuthScreens";
 import WelcomeScreen from "../screens/WelcomeScreen";
 import type { RootStackParamList } from "./types";
 import { colors, spacing, typography } from "../theme/tokens";
@@ -94,6 +95,8 @@ function RootNavigator() {
           <Stack.Screen name="Register" component={RegisterScreen} />
           <Stack.Screen name="VerifyEmail" component={VerifyEmailScreen} />
           <Stack.Screen name="Login" component={LoginScreen} />
+          <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+          <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
           <Stack.Screen name="Home" component={HomeScreen} />
           <Stack.Screen name="ActivityFeed" component={ActivityFeedScreen} />
           <Stack.Screen name="ActivityDetail" component={ActivityDetailScreen} />
@@ -103,6 +106,7 @@ function RootNavigator() {
           <Stack.Screen name="Report" component={ReportScreen} />
           <Stack.Screen name="Profile" component={ProfileScreen} />
           <Stack.Screen name="EditProfile" component={EditProfileScreen} />
+          <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} />
           <Stack.Screen name="Safety" component={SafetyScreen} />
           <Stack.Screen name="AdminReports" component={AdminReportsScreen} />
           <Stack.Screen name="MemberProfile" component={MemberProfileScreen} />

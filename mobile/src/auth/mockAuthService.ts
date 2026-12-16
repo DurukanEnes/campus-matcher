@@ -16,6 +16,10 @@ type PendingCode = { code: string; issuedAt: number; wrongAttempts: number };
 export const CODE_VALIDITY_MS = 10 * 60 * 1000;
 export const MAX_WRONG_ATTEMPTS = 5;
 
+// NFR-15: 5 failed logins within 15 minutes lock the login for 15 minutes.
+export const MAX_FAILED_LOGINS = 5;
+export const LOGIN_LOCK_MS = 15 * 60 * 1000;
+
 // Same lifetime as the API's access tokens (app/auth/config.py).
 export const ACCESS_TOKEN_TTL_MS = 15 * 60 * 1000;
 
@@ -30,6 +34,23 @@ export function createMockAuthService(
   const pendingCodes = new Map<string, PendingCode>();
   const issueCode = (email: string) =>
     pendingCodes.set(email, { code: generateCode(), issuedAt: now(), wrongAttempts: 0 });
+  // FR-24: reset codes follow the same rules as verification codes.
+  const resetCodes = new Map<string, PendingCode>();
+  const failedLogins = new Map<string, number[]>();
+
+  /** Checks a code against FR-02; a wrong code counts as an attempt. */
+  const checkCode = (pending: PendingCode | undefined, code: string) => {
+    if (!pending) throw new AuthError("INVALID_CODE");
+    if (pending.wrongAttempts >= MAX_WRONG_ATTEMPTS) throw new AuthError("TOO_MANY_ATTEMPTS");
+    if (now() - pending.issuedAt >= CODE_VALIDITY_MS) throw new AuthError("CODE_EXPIRED");
+    if (pending.code !== code.trim()) {
+      pending.wrongAttempts += 1;
+      throw new AuthError("INVALID_CODE");
+    }
+  };
+
+  /** The failures of the last 15 minutes. */
+  const recentFailures = (email: string) => (failedLogins.get(email) ?? []).filter((at) => now() - at < LOGIN_LOCK_MS);
   let nextId = 1;
 
   const addUser = (email: string, displayName: string, password: string, verified: boolean) => {
@@ -70,14 +91,8 @@ export function createMockAuthService(
     async verifyEmail(email, code) {
       const normalized = normalizeEmail(email);
       const user = users.get(normalized);
-      const pending = pendingCodes.get(normalized);
-      if (!user || !pending) throw new AuthError("INVALID_CODE");
-      if (pending.wrongAttempts >= MAX_WRONG_ATTEMPTS) throw new AuthError("TOO_MANY_ATTEMPTS");
-      if (now() - pending.issuedAt >= CODE_VALIDITY_MS) throw new AuthError("CODE_EXPIRED");
-      if (pending.code !== code.trim()) {
-        pending.wrongAttempts += 1;
-        throw new AuthError("INVALID_CODE");
-      }
+      if (!user) throw new AuthError("INVALID_CODE");
+      checkCode(pendingCodes.get(normalized), code);
       pendingCodes.delete(normalized);
       user.verified = true;
       return toSession(user);
@@ -90,10 +105,49 @@ export function createMockAuthService(
     },
 
     async login(email, password) {
-      const user = users.get(normalizeEmail(email));
-      if (!user || user.password !== password) throw new AuthError("INVALID_CREDENTIALS");
+      const normalized = normalizeEmail(email);
+      const failures = recentFailures(normalized);
+      if (failures.length >= MAX_FAILED_LOGINS) {
+        // Locked until the oldest of those failures is 15 minutes old, like the API.
+        const waitMs = failures[0] + LOGIN_LOCK_MS - now();
+        throw new AuthError("LOGIN_LOCKED", { retryAfterSeconds: Math.ceil(waitMs / 1000) });
+      }
+      const user = users.get(normalized);
+      if (!user || user.password !== password) {
+        failedLogins.set(normalized, [...failures, now()]);
+        throw new AuthError("INVALID_CREDENTIALS");
+      }
       if (!user.verified) throw new AuthError("EMAIL_NOT_VERIFIED");
+      failedLogins.delete(normalized);
       return toSession(user);
+    },
+
+    async requestPasswordReset(email) {
+      const normalized = normalizeEmail(email);
+      // Only a verified account gets a code; the answer is the same either way.
+      if (users.get(normalized)?.verified) {
+        resetCodes.set(normalized, { code: generateCode(), issuedAt: now(), wrongAttempts: 0 });
+      }
+    },
+
+    async confirmPasswordReset(email, code, newPassword) {
+      const normalized = normalizeEmail(email);
+      const user = users.get(normalized);
+      if (!isValidPassword(newPassword)) throw new AuthError("WEAK_PASSWORD");
+      if (!user) throw new AuthError("INVALID_CODE");
+      checkCode(resetCodes.get(normalized), code);
+      resetCodes.delete(normalized);
+      user.password = newPassword;
+      failedLogins.delete(normalized);
+      // Every session of the member ends.
+      for (const [token, owner] of refreshTokens) if (owner === normalized) refreshTokens.delete(token);
+    },
+
+    async deleteAccount(member, password) {
+      const user = users.get(normalizeEmail(member.email));
+      if (!user || user.password !== password) throw new AuthError("INVALID_CREDENTIALS");
+      users.delete(user.email);
+      for (const [token, owner] of refreshTokens) if (owner === user.email) refreshTokens.delete(token);
     },
 
     async refresh(refreshToken) {
