@@ -48,6 +48,12 @@ export type JoinActivityApi = {
   loadSent: () => void;
   /** Accepts or declines a request; resolves with an error message, or null on success. */
   respond: (requestId: string, accept: boolean) => Promise<string | null>;
+  /** FR-26: withdraws a pending request; resolves with an error message, or null on success. */
+  withdraw: (requestId: string) => Promise<string | null>;
+  /** FR-27: cancels the match of an accepted request; resolves with an error message, or null. */
+  cancelMatch: (request: JoinRequest) => Promise<string | null>;
+  /** Whether the match of this request can still be cancelled (before the plan starts). */
+  canCancelMatch: (request: JoinRequest) => boolean;
   /** After a block (FR-20): the member's posts and requests disappear at once. */
   hideMember: (memberId: string) => void;
   /** Loads the feed again with the current filters, e.g. after an unblock. */
@@ -302,6 +308,58 @@ export function JoinActivityProvider({
     [loadIncoming, service],
   );
 
+  const withdraw = useCallback(
+    async (requestId: string) => {
+      try {
+        await service.withdrawRequest(Number(requestId));
+        // A list requested before the withdrawal would bring the request back, so it is dropped,
+        // and the list is complete again.
+        sentLoad.current++;
+        setSent((current) => ({
+          requests: current.requests.filter((request) => request.id !== requestId),
+          status: "ready",
+          error: null,
+        }));
+        return null;
+      } catch (reason) {
+        // Answered meanwhile: the list shows what happened instead.
+        loadSent();
+        return toJoinActivityError(reason).message;
+      }
+    },
+    [loadSent, service],
+  );
+
+  const canCancelMatch = useCallback(
+    (request: JoinRequest) =>
+      request.status === "accepted" &&
+      request.matchId !== undefined &&
+      (request.startsAt === undefined || nowRef.current() < request.startsAt),
+    [],
+  );
+
+  const cancelMatch = useCallback(
+    async (request: JoinRequest) => {
+      const reload = request.direction === "incoming" ? loadIncoming : loadSent;
+      try {
+        await service.cancelMatch(Number(request.matchId));
+        // The post is open again (FR-27), so it can be requested once more.
+        setOutcomes((current) => without(current, (id) => id === request.activityId));
+        setActivities((current) =>
+          current[request.activityId]
+            ? { ...current, [request.activityId]: { ...current[request.activityId], status: "open" } }
+            : current,
+        );
+        reload();
+        return null;
+      } catch (reason) {
+        reload();
+        return toJoinActivityError(reason).message;
+      }
+    },
+    [loadIncoming, loadSent, service],
+  );
+
   const hideMember = useCallback((memberId: string) => {
     hiddenMembers.current.add(memberId);
     setFeed((current) => ({ ...current, items: current.items.filter((item) => item.hostId !== memberId) }));
@@ -338,10 +396,13 @@ export function JoinActivityProvider({
       loadIncoming,
       loadSent,
       respond,
+      withdraw,
+      cancelMatch,
+      canCancelMatch,
       hideMember,
       refreshFeed,
     }),
-    [activities, feed, hideMember, incoming, loadActivity, loadFeed, loadIncoming, loadMoreFeed, loadSent, meId, outcomes, refreshFeed, respond, sendRequest, sent],
+    [activities, cancelMatch, canCancelMatch, feed, hideMember, incoming, loadActivity, loadFeed, loadIncoming, loadMoreFeed, loadSent, meId, outcomes, refreshFeed, respond, sendRequest, sent, withdraw],
   );
   return <JoinActivityContext.Provider value={value}>{children}</JoinActivityContext.Provider>;
 }

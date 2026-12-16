@@ -55,6 +55,7 @@ export type JoinRequestBody = {
   status: "PENDING" | "ACCEPTED" | "REJECTED" | "CANCELLED";
   created_at: string;
   responded_at: string | null;
+  match_id?: number | null;
   chat_id?: number | null;
   activity?: RequestActivityBody;
 };
@@ -84,6 +85,9 @@ export type JoinActivityErrorCode =
   | "INVALID_REQUEST"
   | "REQUEST_NOT_PENDING"
   | "REQUESTER_NOT_ACTIVE"
+  | "MATCH_NOT_ACTIVE"
+  | "ACTIVITY_STARTED"
+  | "RATE_LIMITED"
   | "NETWORK"
   | "UNKNOWN";
 
@@ -104,6 +108,10 @@ export type JoinActivityService = {
   /** The member's own requests with their current status, newest first. */
   getSentRequests(): Promise<JoinRequestBody[]>;
   sendJoinRequest(activityId: number, message: string): Promise<JoinRequestBody>;
+  /** FR-26: deletes a pending request and its chat. */
+  withdrawRequest(requestId: number): Promise<void>;
+  /** FR-27: either member cancels a match before the plan starts; the post opens again. */
+  cancelMatch(matchId: number): Promise<void>;
   acceptRequest(requestId: number): Promise<void>;
   rejectRequest(requestId: number): Promise<void>;
 };
@@ -195,6 +203,21 @@ const requestStatus: Record<JoinRequestBody["status"], RequestStatus> = {
   CANCELLED: "cancelled",
 };
 
+/** Start of the plan in local (İstanbul) time. */
+export function startOf(plannedDate: string, startTime: string): Date {
+  const [year, month, day] = plannedDate.split("-").map(Number);
+  const [hour, minute] = startTime.split(":").map(Number);
+  return new Date(year, month - 1, day, hour, minute);
+}
+
+/** The match and start time, for the cancel action. */
+function matchDetails(body: JoinRequestBody): Pick<JoinRequest, "matchId" | "startsAt"> {
+  return {
+    ...(body.match_id != null ? { matchId: String(body.match_id) } : {}),
+    ...(body.activity ? { startsAt: startOf(body.activity.planned_date, body.activity.start_time) } : {}),
+  };
+}
+
 export function fromIncomingRequest(body: IncomingJoinRequestBody): JoinRequest {
   const name = body.requester_profile.full_name?.trim() || UNKNOWN_MEMBER.name;
   return {
@@ -207,6 +230,7 @@ export function fromIncomingRequest(body: IncomingJoinRequestBody): JoinRequest 
     message: body.request_message,
     status: requestStatus[body.status],
     direction: "incoming",
+    ...matchDetails(body),
     ...(body.chat_id != null ? { chatId: String(body.chat_id) } : {}),
   };
 }
@@ -222,6 +246,7 @@ export function fromSentRequest(body: JoinRequestBody, me: { name: string; depar
     message: body.request_message,
     status: requestStatus[body.status],
     direction: "outgoing",
+    ...matchDetails(body),
     ...(body.chat_id != null ? { chatId: String(body.chat_id) } : {}),
   };
 }
@@ -260,6 +285,9 @@ const errorCopy: Record<JoinActivityErrorCode, string> = {
   INVALID_REQUEST: "Check your message and try again.",
   REQUEST_NOT_PENDING: "This request was already answered.",
   REQUESTER_NOT_ACTIVE: "This member’s account is no longer active.",
+  MATCH_NOT_ACTIVE: "This match was already cancelled.",
+  ACTIVITY_STARTED: "This plan has already started, so the match can’t be cancelled.",
+  RATE_LIMITED: "Too many requests. Wait a moment and try again.",
   NETWORK: "Can’t reach CampusMatcher. Check your connection and try again.",
   UNKNOWN: "Something went wrong. Try again.",
 };
@@ -275,6 +303,9 @@ const codeByApiCode: Record<string, JoinActivityErrorCode> = {
   JOIN_REQUEST_NOT_ALLOWED: "not-found",
   REQUEST_NOT_PENDING: "REQUEST_NOT_PENDING",
   REQUESTER_NOT_ACTIVE: "REQUESTER_NOT_ACTIVE",
+  MATCH_NOT_ACTIVE: "MATCH_NOT_ACTIVE",
+  MATCH_NOT_FOUND: "MATCH_NOT_ACTIVE",
+  ACTIVITY_STARTED: "ACTIVITY_STARTED",
 };
 
 export function joinActivityError(code: JoinActivityErrorCode): JoinActivityError {
@@ -289,6 +320,7 @@ export function toJoinActivityError(error: unknown): JoinActivityError {
   const apiCode = (data as { detail?: { code?: string } } | undefined)?.detail?.code;
   if (status === 401) return joinActivityError("SESSION_EXPIRED");
   if (apiCode && codeByApiCode[apiCode]) return joinActivityError(codeByApiCode[apiCode]);
+  if (status === 429) return joinActivityError("RATE_LIMITED");
   if (status === 404) return joinActivityError("not-found");
   if (status === 400 || status === 422) return joinActivityError("INVALID_REQUEST");
   return joinActivityError("UNKNOWN");
@@ -305,7 +337,7 @@ async function call<T>(request: () => Promise<{ data: T }>): Promise<T> {
 }
 
 export function createJoinActivityService(
-  client: Pick<AxiosInstance, "get" | "post"> = apiClient,
+  client: Pick<AxiosInstance, "get" | "post" | "delete"> = apiClient,
 ): JoinActivityService {
   return {
     async getFeed(query) {
@@ -341,6 +373,12 @@ export function createJoinActivityService(
       return call(() =>
         client.post<JoinRequestBody>(`/activities/${activityId}/requests`, { request_message: message.trim() }),
       );
+    },
+    async withdrawRequest(requestId) {
+      await call(() => client.delete(`/requests/${requestId}`));
+    },
+    async cancelMatch(matchId) {
+      await call(() => client.post(`/matches/${matchId}/cancel`));
     },
     async acceptRequest(requestId) {
       await call(() => client.post(`/requests/${requestId}/accept`));
