@@ -5,7 +5,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { AuthProvider, useAuth } from "../auth/AuthContext";
 import type { SessionStore } from "../auth/sessionStore";
 import type { AuthService } from "../auth/types";
-import { ChatProvider } from "../chat/ChatContext";
+import { ChatProvider, SessionChatApiProvider } from "../chat/ChatContext";
 import { PushNotifications, type PushNotificationsHandle } from "../notifications/PushNotifications";
 import { PrototypeProvider } from "../prototype/PrototypeData";
 import { SessionProfileProvider } from "../profile/SessionProfileProvider";
@@ -42,7 +42,9 @@ export default function AppNavigator({ authService, sessionStore }: AppNavigator
           <SessionJoinActivityProvider>
             <SessionModerationProvider>
               <ChatProvider>
-                <RootNavigator />
+                <SessionChatApiProvider>
+                  <RootNavigator />
+                </SessionChatApiProvider>
               </ChatProvider>
             </SessionModerationProvider>
           </SessionJoinActivityProvider>

@@ -12,6 +12,7 @@ export function routeForNotification(data: Record<string, unknown> | undefined):
   const type = data?.type;
   const requestId = typeof data?.request_id === "string" ? data.request_id : undefined;
   const activityId = typeof data?.activity_id === "string" ? data.activity_id : undefined;
+  const chatId = typeof data?.chat_id === "string" ? data.chat_id : undefined;
 
   switch (type) {
     case "JOIN_REQUEST":
@@ -21,7 +22,9 @@ export function routeForNotification(data: Record<string, unknown> | undefined):
       // so the post goes along: the Requests screen opens Incoming if it is the member's own post.
       return { name: "Requests", params: { tab: "Sent", ...(activityId ? { activityId } : {}) } };
     case "MESSAGE":
-      return requestId ? { name: "Chat", params: { requestId } } : { name: "Requests", params: undefined };
+      return requestId
+        ? { name: "Chat", params: chatId ? { requestId, chatId } : { requestId } }
+        : { name: "Requests", params: undefined };
     default:
       return undefined;
   }

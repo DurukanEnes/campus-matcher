@@ -64,6 +64,8 @@ export type JoinRequest = {
   matchId?: string;
   /** With the API: when the plan starts (local time); a match can be cancelled only before. */
   startsAt?: Date;
+  /** The chat of the request (API mode, WBS-6.2b); every request has one. */
+  chatId?: string;
 };
 
 export type Profile = {

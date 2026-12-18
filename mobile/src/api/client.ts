@@ -20,6 +20,11 @@ export function setAccessTokenProvider(provider: AccessTokenProvider | null): vo
   accessTokenProvider = provider;
 }
 
+/** The signed-in member's access token, e.g. for the chat socket's first frame (WBS-6.2b). */
+export function currentAccessToken(): string | undefined {
+  return accessTokenProvider?.();
+}
+
 apiClient.interceptors.request.use((config) => {
   const token = accessTokenProvider?.();
   // A header set by the caller (for example the profile service) is kept.
