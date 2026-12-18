@@ -28,6 +28,9 @@ export type AuthErrorCode =
   | "TOO_MANY_ATTEMPTS"
   | "CODE_RATE_LIMITED"
   | "INVALID_CREDENTIALS"
+  | "LOGIN_LOCKED"
+  | "RATE_LIMITED"
+  | "ACCOUNT_DELETION_UNAVAILABLE"
   | "EMAIL_NOT_VERIFIED"
   | "ACCOUNT_SUSPENDED"
   | "SESSION_EXPIRED"
@@ -36,7 +39,7 @@ export type AuthErrorCode =
 
 export class AuthError extends Error {
   readonly code: AuthErrorCode;
-  /** Seconds to wait before asking again (CODE_RATE_LIMITED, from Retry-After). */
+  /** Seconds to wait before asking again (CODE_RATE_LIMITED, LOGIN_LOCKED, RATE_LIMITED; from Retry-After). */
   readonly retryAfterSeconds?: number;
 
   constructor(code: AuthErrorCode, options: { retryAfterSeconds?: number } = {}) {
@@ -56,4 +59,10 @@ export interface AuthService {
   refresh(refreshToken: string): Promise<AuthSession>;
   /** Ends the session on the server. Never throws. */
   logout(refreshToken: string): Promise<void>;
+  /** FR-24: e-mails a reset code. Unknown addresses get the same answer, so accounts are not revealed. */
+  requestPasswordReset(email: string): Promise<void>;
+  /** FR-24: sets the new password with the code; every session of the member ends. */
+  confirmPasswordReset(email: string, code: string, newPassword: string): Promise<void>;
+  /** FR-25: deletes the signed-in member's account; the password confirms it. */
+  deleteAccount(user: AuthUser, password: string): Promise<void>;
 }

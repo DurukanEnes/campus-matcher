@@ -41,6 +41,7 @@ export function ProfileScreen() {
       )}
       <SectionTitle title="Safety & account" />
       <MenuRow label="Blocked accounts" detail="Manage who can contact you" icon="⊘" onPress={() => navigation.navigate("Safety")} />
+      <MenuRow label="Delete account" detail="Remove your account and its data" icon="✕" onPress={() => navigation.navigate("DeleteAccount")} />
       {isAdmin ? (
         <MenuRow label="Review reports" detail="Administrator · moderation" icon="▤" onPress={() => navigation.navigate("AdminReports")} />
       ) : null}
