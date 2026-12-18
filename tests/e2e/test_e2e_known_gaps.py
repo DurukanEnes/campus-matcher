@@ -1,4 +1,4 @@
-"""E2E-12: one open gap, one open question, one blocked item, and three closed gaps
+"""E2E-12: one open gap, one open question, and four closed gaps
 (see tests/e2e/README.md).
 
 * D1 is a *confirmed* gap against the Requirements Specification, marked
@@ -9,16 +9,24 @@
   with their original assertions.
 * Q1 (formerly D2, join request after the window ended) has NO test: the requirement is unclear,
   so the observed behaviour and the open question are recorded in tests/e2e/README.md only.
-* D6 is blocked: the command contract is not final, so there is nothing meaningful to assert.
+* D6 was blocked until WBS-8.3 (PR #61) added the server command; it is now a regression test
+  (WBS-10.2b), plus a PostgreSQL-only test that runs the command as a real process.
 
 None of these tests fixes anything.
 """
 
-import pytest
+import os
+import subprocess
+import sys
 
+import pg_support
+import pytest
+from sqlalchemy import select
+
+from app import admin as admin_command
 from app.auth import mailer
 from app.database.models import Report, User
-from e2e.e2e_support import MERT, ZEYNEP, count, error_code
+from e2e.e2e_support import ALI, MERT, ZEYNEP, count, error_code, fresh, rows
 
 gap = pytest.mark.xfail(strict=True, raises=AssertionError)
 
@@ -96,16 +104,69 @@ def test_e2e_d5_a_member_can_reset_a_forgotten_password(api, signup, outbox, clo
     assert error_code(zeynep.login(password="campus123")) == "INVALID_CREDENTIALS"
 
 
-# E2E-12 / E2E-D6
-@pytest.mark.skip(reason="BLOCKED (E2E-D6): FR-31 server command not implemented (WBS-8.3, Ali) and "
-                  "its contract (name, arguments, output, exit codes) is not final: it appears only "
-                  "in the unmerged Design Specification, not in the Requirements Specification.")
-def test_e2e_d6_the_first_administrator_can_be_created_with_a_server_command():
+# E2E-12 / E2E-D6 (unblocked by WBS-8.3, PR #61; WBS-10.2b)
+def test_e2e_d6_the_first_administrator_can_be_created_with_a_server_command(api, db, signup, sessions):
     """FR-31: "The first administrator shall be created at deployment with a server command that
     gives the administrator role to an existing verified account."
 
-    Checking that a module exists would not show compliance, so no assertion is written yet. Once
-    the contract is final the test should: create a verified account, run the command against the
-    test database, then log in and open an administrator endpoint (200, where a member gets 403);
-    and check that unknown, unverified, and suspended accounts are refused. Meanwhile the journeys
-    set the role in the database (see the `admin` fixture in conftest.py)."""
+    The command is `python -m app.admin promote <email>` (contract in app/admin.py: exit 0 done,
+    1 refused, 2 bad usage). The journey: a member is refused by the administrator endpoints,
+    unknown, unverified, and suspended accounts are refused by the command and stay members,
+    the verified member is promoted and the SAME token opens the administrator endpoints, and a
+    second run changes nothing."""
+    zeynep = signup(ZEYNEP)
+    signup(ALI)  # verified, then suspended below
+    mert_registered = api.post(
+        "/auth/register", json={"email": MERT[0], "password": "campus123", "display_name": MERT[1]}
+    )
+    assert mert_registered.status_code == 201, mert_registered.text  # never verified: PENDING
+    fresh(db)
+    suspended = db.scalar(select(User).where(User.email == ALI[0]))
+    suspended.status = "SUSPENDED"
+    db.commit()
+
+    def run(*argv):
+        return admin_command.main(list(argv), session_factory=sessions)
+
+    assert zeynep.get("/admin/reports").status_code == 403
+
+    assert run("promote", "nobody@itu.edu.tr") == 1  # unknown
+    assert run("promote", MERT[0]) == 1  # unverified
+    assert run("promote", ALI[0]) == 1  # suspended
+    assert [row.role for row in rows(db, User, User.email.in_([MERT[0], ALI[0]]))] == ["USER", "USER"]
+    assert zeynep.get("/admin/reports").status_code == 403  # refusals changed nothing for others either
+
+    assert run("promote", ZEYNEP[0]) == 0
+    assert zeynep.get("/admin/reports").status_code == 200  # the open session is an administrator at once
+    assert run("promote", ZEYNEP[0]) == 0  # again: still an administrator, nothing breaks
+    assert rows(db, User, User.email == ZEYNEP[0])[0].role == "ADMIN"
+
+
+@pytest.mark.skipif(not pg_support.enabled(), reason="the real command runs against the disposable PostgreSQL (TEST_DATABASE_URL)")
+def test_e2e_d6_the_command_runs_as_a_process_against_postgresql(api, signup):
+    """The same command as a shell process with DATABASE_URL, like the deployment step."""
+    zeynep = signup(ZEYNEP)
+    assert zeynep.get("/admin/reports").status_code == 403
+    done = subprocess.run(
+        [sys.executable, "-m", "app.admin", "promote", ZEYNEP[0]],
+        check=False,
+        cwd=pg_support.ROOT,
+        env={**os.environ, "DATABASE_URL": pg_support.database_url()},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "is now an administrator" in done.stdout
+    assert zeynep.get("/admin/reports").status_code == 200
+    refused = subprocess.run(
+        [sys.executable, "-m", "app.admin", "promote", "nobody@itu.edu.tr"],
+        check=False,
+        cwd=pg_support.ROOT,
+        env={**os.environ, "DATABASE_URL": pg_support.database_url()},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert refused.returncode == 1
+    assert "No account" in refused.stderr

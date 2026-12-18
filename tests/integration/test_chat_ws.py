@@ -6,6 +6,7 @@ import time as clock
 from datetime import date
 from datetime import time as clock_time
 
+import pg_support
 import pytest
 from conftest import _sqlite_metadata
 from fastapi.testclient import TestClient
@@ -30,6 +31,13 @@ from app.database.models import ActivityPost, Block, Chat, JoinRequest, Message
 @pytest.fixture
 def db(tmp_path):
     """Use separate SQLite connections so concurrent sessions do not share a transaction."""
+    if pg_support.enabled():  # opt-in PostgreSQL (WBS-10.2b); SQLite stays the default
+        session = pg_support.open_session()
+        try:
+            yield session
+        finally:
+            session.close()
+        return
     engine = create_engine(
         f"sqlite:///{(tmp_path / 'websocket.sqlite').as_posix()}",
         connect_args={"check_same_thread": False, "timeout": 10},

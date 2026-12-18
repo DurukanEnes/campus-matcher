@@ -1,0 +1,2 @@
+# Keep the Bash reproduction script on LF: Git for Windows (core.autocrlf=true) would otherwise check it out with CRLF and bash fails.
+tests/pg_run.sh text eol=lf

@@ -7,6 +7,7 @@ os.environ.setdefault("JWT_SECRET", "test-secret-" + "x" * 32)
 os.environ.setdefault("BCRYPT_ROUNDS", "4")
 os.environ["EMAIL_BACKEND"] = "console"  # tests never send real e-mail
 
+import pg_support
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import MetaData, create_engine, event
@@ -77,6 +78,23 @@ def _sqlite_metadata() -> MetaData:
 DEFAULT_PASSWORD = "campus123"
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--run-staging",
+        action="store_true",
+        default=False,
+        help="WBS-10.2b: allow tests/staging to contact the staging server (also needs STAGING_* variables).",
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _migration_database_is_disposable():
+    """WBS-10.2b: tests/integration/test_postgresql_migration.py rewrites a PostgreSQL schema,
+    so its URL gets the same safety checks as TEST_DATABASE_URL (local, not port 5432, name
+    prefix cm_mig_, disposable marker) before any test runs. That test file is unchanged."""
+    pg_support.guarded_url("MIGRATION_TEST_DATABASE_URL", pg_support.MIGRATION_PREFIX)
+
+
 @pytest.fixture(autouse=True)
 def _reset_rate_limit():
     """The request limit counts in memory per process; every test starts at zero."""
@@ -87,6 +105,13 @@ def _reset_rate_limit():
 
 @pytest.fixture
 def db():
+    if pg_support.enabled():  # opt-in PostgreSQL (WBS-10.2b); SQLite stays the default
+        session = pg_support.open_session()
+        try:
+            yield session
+        finally:
+            session.close()
+        return
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
