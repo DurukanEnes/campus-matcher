@@ -2,11 +2,14 @@
 
 The connections live in memory, so one server process serves all chats (enough
 for the single staging instance; several instances would need a shared channel).
+
+Each connection keeps the login session it was opened with. That session is asked
+about again before a message is sent to the connection.
 """
 
 import asyncio
 import logging
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 
 from fastapi import WebSocket
 
@@ -14,15 +17,18 @@ from app.chat.schemas import CLOSE_ACTIVITY_ENDED, activity_ended_frame
 
 logger = logging.getLogger(__name__)
 
+# (session_id, user_id) -> None to go on, or the code to close the connection with.
+SessionCheck = Callable[[int, int], Awaitable[int | None]]
+
 
 class ConnectionManager:
     def __init__(self) -> None:
-        self._rooms: dict[int, dict[WebSocket, int]] = {}
+        self._rooms: dict[int, dict[WebSocket, tuple[int, int]]] = {}  # (user, session)
         self._loop: asyncio.AbstractEventLoop | None = None
 
-    def connect(self, chat_id: int, user_id: int, websocket: WebSocket) -> None:
+    def connect(self, chat_id: int, user_id: int, websocket: WebSocket, session_id: int) -> None:
         self._loop = asyncio.get_running_loop()
-        self._rooms.setdefault(chat_id, {})[websocket] = user_id
+        self._rooms.setdefault(chat_id, {})[websocket] = (user_id, session_id)
 
     def disconnect(self, chat_id: int, websocket: WebSocket) -> None:
         room = self._rooms.get(chat_id)
@@ -33,16 +39,31 @@ class ConnectionManager:
             del self._rooms[chat_id]
 
     def is_online(self, chat_id: int, user_id: int) -> bool:
-        return user_id in self._rooms.get(chat_id, {}).values()
+        return any(uid == user_id for uid, _ in self._rooms.get(chat_id, {}).values())
 
-    async def send_to_others(self, chat_id: int, sender: WebSocket, frame: dict) -> set[int]:
+    async def close(self, chat_id: int, websocket: WebSocket, code: int) -> None:
+        """Removes and closes a connection; safe if it is already closed."""
+        self.disconnect(chat_id, websocket)
+        try:
+            await websocket.close(code=code)
+        except Exception:  # noqa: BLE001 - closed meanwhile, or the client is gone
+            logger.info("Chat connection of chat %s was already closed", chat_id)
+
+    async def send_to_others(
+        self, chat_id: int, sender: WebSocket, frame: dict, check_session: SessionCheck
+    ) -> set[int]:
         """Sends the frame to every other connection of the chat (the partner's
-        devices and the sender's other devices); a broken connection is dropped.
+        devices and the sender's other devices); a broken connection is dropped,
+        and one that fails the session check is closed without the frame.
         Returns the ids of the members it was delivered to."""
         delivered: set[int] = set()
-        for websocket, user_id in [
-            (ws, uid) for ws, uid in self._rooms.get(chat_id, {}).items() if ws is not sender
+        for websocket, (user_id, session_id) in [
+            item for item in self._rooms.get(chat_id, {}).items() if item[0] is not sender
         ]:
+            close_code = await check_session(session_id, user_id)
+            if close_code is not None:
+                await self.close(chat_id, websocket, close_code)
+                continue
             try:
                 await websocket.send_json(frame)
                 delivered.add(user_id)

@@ -6,6 +6,7 @@ The frame contract is described in app/chat/schemas.py.
 import asyncio
 import json
 import logging
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
@@ -13,10 +14,11 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from starlette.websockets import WebSocketState
 
 from app.auth import service as auth_service
 from app.auth.dependencies import CurrentUser, auth_exception
-from app.auth.tokens import TokenError
+from app.auth.tokens import TokenError, decode_access_token
 from app.chat import service
 from app.chat.access import get_chat_participants, resolve_chat_access
 from app.chat.manager import chat_manager
@@ -47,6 +49,8 @@ router = APIRouter(tags=["chat"])
 
 # The client must authenticate with its first frame within this time.
 AUTH_TIMEOUT_SECONDS = 10.0
+# Standard close code: the server could not do the check. The client reconnects.
+CLOSE_INTERNAL_ERROR = 1011
 
 
 def _decode(raw: str) -> dict | None:
@@ -59,8 +63,30 @@ def _decode(raw: str) -> dict | None:
     return frame if isinstance(frame, dict) else None
 
 
-async def _authenticate(websocket: WebSocket, db) -> int | None:
-    """First-frame authentication; returns the user id, or closes the socket."""
+async def _session_close_code(db, session_id: int, user_id: int) -> int | None:
+    """None while the login session is valid; otherwise the code to close with.
+    A check that cannot be done counts as failed."""
+    try:
+        try:
+            active = await run_in_threadpool(
+                auth_service.is_session_active, db, session_id, user_id
+            )
+        finally:
+            await run_in_threadpool(db.rollback)
+    except Exception:
+        logger.exception("Could not check the session of user %s", user_id)
+        return CLOSE_INTERNAL_ERROR
+    return None if active else CLOSE_UNAUTHENTICATED
+
+
+async def _send(websocket: WebSocket, frame: dict) -> None:
+    """Skips a connection that another task closed in the meantime."""
+    if websocket.application_state == WebSocketState.CONNECTED:
+        await websocket.send_json(frame)
+
+
+async def _authenticate(websocket: WebSocket, db) -> tuple[int, int] | None:
+    """First-frame authentication; returns (user id, session id), or closes the socket."""
     try:
         raw = await asyncio.wait_for(websocket.receive_text(), AUTH_TIMEOUT_SECONDS)
     except TimeoutError:
@@ -78,12 +104,17 @@ async def _authenticate(websocket: WebSocket, db) -> int | None:
     try:
         user = await run_in_threadpool(auth_service.user_for_access_token, db, auth.token)
         user_id = user.id
+        session_id = decode_access_token(auth.token).session_id
     except (TokenError, auth_service.AuthError):
         await websocket.close(code=CLOSE_UNAUTHENTICATED)
         return None
+    except Exception:
+        logger.exception("Could not authenticate a chat connection")
+        await websocket.close(code=CLOSE_INTERNAL_ERROR)
+        return None
     finally:
         await run_in_threadpool(db.rollback)  # do not keep a connection while idle
-    return user_id
+    return user_id, session_id
 
 
 def _notify_partner(db, partner_id: int, chat_id: int) -> None:
@@ -105,26 +136,27 @@ def _notify_partner(db, partner_id: int, chat_id: int) -> None:
 
 
 async def _handle_message(
-    websocket: WebSocket, db, chat_id: int, user_id: int, frame: dict
+    websocket: WebSocket, db, chat_id: int, user_id: int, session_id: int, frame: dict
 ) -> bool:
     """Returns False when the socket was closed."""
     try:
         data = SendMessageFrame.model_validate(frame)
     except ValidationError as exc:
-        await websocket.send_json(error_frame("INVALID_MESSAGE", validation_message(exc)))
+        await _send(websocket, error_frame("INVALID_MESSAGE", validation_message(exc)))
         return True
 
     # The rules can change while the socket is open: ask again before every message.
     access = await run_in_threadpool(resolve_chat_access, db, chat_id, user_id)
     await run_in_threadpool(db.rollback)
     if access is None:
-        await websocket.close(code=CLOSE_CHAT_NOT_FOUND)
+        await chat_manager.close(chat_id, websocket, CLOSE_CHAT_NOT_FOUND)
         return False
     if not access.can_read:
-        await websocket.close(code=CLOSE_FORBIDDEN)
+        await chat_manager.close(chat_id, websocket, CLOSE_FORBIDDEN)
         return False
     if not access.can_write:
-        await websocket.send_json(
+        await _send(
+            websocket,
             error_frame("CHAT_READ_ONLY", "This chat is read-only; you cannot send messages.")
         )
         return True
@@ -135,15 +167,22 @@ async def _handle_message(
         )
     except IntegrityError:
         await run_in_threadpool(db.rollback)
-        await websocket.close(code=CLOSE_CHAT_NOT_FOUND)  # the chat was just deleted
+        await chat_manager.close(chat_id, websocket, CLOSE_CHAT_NOT_FOUND)  # just deleted
         return False
 
     out = MessageOut.model_validate(message)
-    await websocket.send_json(ack_frame(out, duplicate))
+    # The ack carries the stored message, so the session is asked about once more.
+    # A stored message still reaches the others if this connection gets no ack.
+    close_code = await _session_close_code(db, session_id, user_id)
+    if close_code is not None:
+        await chat_manager.close(chat_id, websocket, close_code)
+    await _send(websocket, ack_frame(out, duplicate))
     if duplicate:
-        return True
+        return close_code is None
 
-    delivered = await chat_manager.send_to_others(chat_id, websocket, message_frame(out))
+    delivered = await chat_manager.send_to_others(
+        chat_id, websocket, message_frame(out), partial(_session_close_code, db)
+    )
     participants = await run_in_threadpool(get_chat_participants, db, chat_id)
     if participants is not None:
         partner_id = participants[1] if participants[0] == user_id else participants[0]
@@ -152,16 +191,17 @@ async def _handle_message(
         if partner_id not in delivered:
             await run_in_threadpool(_notify_partner, db, partner_id, chat_id)
     await run_in_threadpool(db.rollback)
-    return True
+    return close_code is None
 
 
 @router.websocket("/ws/chats/{chat_id}")
 async def chat_socket(websocket: WebSocket, chat_id: int, db: DbSession) -> None:
     await websocket.accept()
 
-    user_id = await _authenticate(websocket, db)
-    if user_id is None:
+    authenticated = await _authenticate(websocket, db)
+    if authenticated is None:
         return
+    user_id, session_id = authenticated
 
     access = await run_in_threadpool(resolve_chat_access, db, chat_id, user_id)
     await run_in_threadpool(db.rollback)
@@ -173,18 +213,25 @@ async def chat_socket(websocket: WebSocket, chat_id: int, db: DbSession) -> None
         return
 
     # Register before answering: once the client has auth_ok, the member counts as online.
-    chat_manager.connect(chat_id, user_id, websocket)
+    chat_manager.connect(chat_id, user_id, websocket, session_id)
     try:
         await websocket.send_json(auth_ok_frame())
-        while True:
+        while websocket.application_state == WebSocketState.CONNECTED:
             frame = _decode(await websocket.receive_text())
+            # The session can end while the socket is open: ask before every frame.
+            close_code = await _session_close_code(db, session_id, user_id)
+            if close_code is not None:
+                await chat_manager.close(chat_id, websocket, close_code)
+                return
             frame_type = parse_frame_type(frame)
             if frame_type == "message":
-                if not await _handle_message(websocket, db, chat_id, user_id, frame):
+                if not await _handle_message(
+                    websocket, db, chat_id, user_id, session_id, frame
+                ):
                     return
             else:
-                await websocket.send_json(
-                    error_frame("INVALID_FRAME", "Send a JSON message frame.")
+                await _send(
+                    websocket, error_frame("INVALID_FRAME", "Send a JSON message frame.")
                 )
     except WebSocketDisconnect:
         pass
