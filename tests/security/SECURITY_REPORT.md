@@ -4,20 +4,21 @@ Owner: İbrahim Meral (QA Lead). Checked: 2026-12-19, on `main` at `dbec8e2`, in
 accounts.
 
 This repository is public. Details of open security defects are kept privately by the QA Lead and are shared with
-the assigned developers. They are added here after the fixes are retested.
+the assigned developers. They are added here after the fixes are merged, deployed and checked.
 
 ## Status
 
 **WBS-10.3 is not complete, and the checks do not yet support a release sign-off.**
 
-| Security defects from these checks | Open |
-|---|---|
-| Critical | 0 |
-| High (blocks the release) | 1 |
-| Medium (fix, or the team accepts in writing) | 2 |
-| Low | 4 |
+| Security defects from these checks | Not fixed | Fixed locally, pending merge and deployment |
+|---|---|---|
+| Critical | 0 | 0 |
+| High (blocks the release) | 1 | 1 |
+| Medium (fix, or the team accepts in writing) | 2 | 0 |
+| Low | 4 | 0 |
 
-None has been fixed or retested yet. "0 Critical" covers only the checks that were run.
+A defect fixed locally has passed its retest on a development machine. It stays open for the release until the fix
+is merged, deployed and checked there. "0 Critical" covers only the checks that were run.
 
 Defects already recorded in this repository (`tests/e2e/README.md`) or on the WBS-10.2b branch:
 
@@ -29,8 +30,8 @@ Defects already recorded in this repository (`tests/e2e/README.md`) or on the WB
 
 ## Public tests
 
-The files in this folder cover: authentication and administrator role on the member and administrator routes,
-access to another member's join request, server-owned fields and SQL-like text in input, chat frame size, password
+The files in this folder cover: authentication on the member and administrator routes (the administrator role
+checks are in `tests/integration`), withdrawal of a join request by someone other than the requester, server-owned fields and SQL-like text in input, chat frame size, password
 hashing cost, and passwords and tokens in logs. They are not the complete security test set, and passing them does
 not mean that no security defect is open.
 
@@ -45,10 +46,10 @@ Windows 11, Python 3.14.3, SQLite.
 | Run | Result |
 |---|---|
 | Full backend suite before this work | 450 passed, 2 skipped, 1 xfailed |
-| Full backend suite with the public tests | 530 passed, 2 skipped, 1 xfailed (the xfail is E2E-D1) |
-| Public security tests | 80 passed |
+| Full backend suite with the public tests | 523 passed, 2 skipped, 1 xfailed (the xfail is E2E-D1) |
+| Public security tests | 73 passed |
 | Ruff | passed |
-| Mobile authentication and session tests | 45 passed |
+| Mobile authentication and session tests (earlier run, not repeated) | 45 passed |
 
 ## Not verified
 

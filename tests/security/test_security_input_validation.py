@@ -67,10 +67,16 @@ def test_an_oversized_chat_frame_is_refused_and_not_stored(client, db, make_chat
     with client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as ws:
         ws.send_json({"type": "auth", "token": token})
         assert ws.receive_json() == {"type": "auth_ok"}
+        # A valid message in a frame that is too long: only the frame limit can refuse it.
         ws.send_json(
-            {"type": "message", "client_message_id": "big", "content": "x" * MAX_FRAME_CHARS}
+            {
+                "type": "message",
+                "client_message_id": "big",
+                "content": "hello",
+                "padding": "x" * MAX_FRAME_CHARS,
+            }
         )
         answer = ws.receive_json()
 
-    assert answer["type"] == "error"
+    assert (answer["type"], answer.get("code")) == ("error", "INVALID_FRAME"), answer
     assert db.query(Message).count() == before
