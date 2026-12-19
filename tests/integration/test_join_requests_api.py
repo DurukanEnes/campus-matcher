@@ -7,6 +7,7 @@ the router in production.
 
 from datetime import date, time
 
+import pg_support
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -48,6 +49,13 @@ TEST_TABLES = [
 
 @pytest.fixture
 def db():
+    if pg_support.enabled():  # opt-in PostgreSQL (WBS-10.2b): the real schema, real FOR UPDATE
+        session = pg_support.open_session()
+        try:
+            yield session
+        finally:
+            session.close()
+        return
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},

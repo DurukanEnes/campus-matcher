@@ -18,6 +18,7 @@ import types
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
+import pg_support
 import pytest
 from conftest import _sqlite_metadata  # tests/conftest.py: the shared SQLite metadata
 from fastapi.testclient import TestClient
@@ -89,6 +90,13 @@ def clock(monkeypatch):
 
 @pytest.fixture
 def db(tmp_path):
+    if pg_support.enabled():  # opt-in PostgreSQL (WBS-10.2b); SQLite stays the default
+        session = pg_support.open_session()
+        try:
+            yield session
+        finally:
+            session.close()
+        return
     engine = create_engine(
         f"sqlite:///{(tmp_path / 'e2e.sqlite').as_posix()}",
         connect_args={"check_same_thread": False, "timeout": 10},

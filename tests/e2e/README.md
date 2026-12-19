@@ -5,7 +5,8 @@ service, and the 23:59 job, driven only through HTTP and WebSocket like the mobi
 They are **not** mobile or staging end-to-end tests (those are WBS-10.2b, see the end of this file).
 
 ```bash
-python -m pytest tests/e2e -q -rxs     # 16 passed, 1 skipped (D6), 1 xfailed (D1)
+python -m pytest tests/e2e -q -rxs     # 17 passed, 3 skipped (PostgreSQL-only tests: D6 process test, 2 lock-contention tests), 1 xfailed (D1)
+# on PostgreSQL: see tests/WBS-10.2b-RESULTS.md and tests/pg_run.ps1
 ```
 
 ## How the journeys are built
@@ -34,7 +35,7 @@ python -m pytest tests/e2e -q -rxs     # 16 passed, 1 skipped (D6), 1 xfailed (D
 | E2E-09 | `test_e2e_report_evidence.py::test_handled_report_deletes_its_evidence_at_once` (dismiss, suspend) | **Handled report:** evidence deleted at once from the API and the database, cannot be handled twice, does not come back after the daily run. |
 | E2E-10 | `test_e2e_end_of_day.py::test_2359_deletes_...` | The 23:59 run deletes all of the day's posts, requests, matches, chats, messages; later days and open-report evidence stay; idempotent. |
 | E2E-11 | `test_e2e_end_of_day.py::test_a_missed_2359_run_is_made_up_...` | The real application starts after midnight with the real scheduler and catches up (NFR-11). |
-| E2E-12 | `test_e2e_known_gaps.py` | D1: strict xfail (open gap). D3, D4, D5: login lock, request limit, password reset, regression tests since WBS-2.4 (PR #54). Q1: open question, recorded in this README only (no test). D6: blocked (skipped). Details below. |
+| E2E-12 | `test_e2e_known_gaps.py` | D1: strict xfail (open gap). D3, D4, D5: login lock, request limit, password reset, regression tests since WBS-2.4 (PR #54). Q1: open question, recorded in this README only (no test). D6: closed by WBS-8.3 (regression test, plus a PostgreSQL-only test that runs the command as a process). Details below. |
 
 Not repeated here (owned by the per-feature suites): field validation, password and window rules, pagination
 cursors, error-code catalogues, access-rule matrices of the chat service.
@@ -102,7 +103,9 @@ Test status: **xfail** = strict xfail (fails the run once fixed, so the marker m
 | E2E-D3 | NFR-15 | Login lock after 5 failed logins (was missing). | Was unmerged functionality | Ali, WBS-2.4, PR #54 | **Closed** | passes |
 | E2E-D4 | NFR-15 | `429` over 100 requests a minute (was missing). | Was unmerged functionality | Ali, WBS-2.4, PR #54 | **Closed** | passes |
 | E2E-D5 | FR-24 | Password reset (was missing). The test itself had been wrong (no clock advance, second mail function not captured) and was corrected first. | Was unmerged functionality | Ali, WBS-2.4, PR #54 | **Closed** | passes |
-| E2E-D6 | FR-31 | No server command. WBS-8.3 shows no branch or commit. | Missing implementation; command contract not final (name only in the Design Specification) | Ali, WBS-8.3. In the local journeys the role is set directly in the test database. **Staging administrator provisioning is a prerequisite for WBS-10.2b, not done and not verified:** with no command, someone with access to the staging database must set the role of a verified account, or the command must exist first. | **Open (blocked)** | skipped |
+| E2E-D6 | FR-31 | Server command missing (was). `python -m app.admin promote <email>` exists since WBS-8.3 (PR #61). | Was a missing implementation | Ali, WBS-8.3 | **Closed**. **Staging administrator provisioning is still a prerequisite for the administrator steps of WBS-10.2b**: someone must run the command against the staging database (needs explicit approval and access, not done) | passes (`test_e2e_d6_…`; process test on PostgreSQL only) |
+
+| E2E-PG1 | FR-18, FR-20 | On PostgreSQL the push notifications after a block arrive as `REJECTED`, `CANCELLED`; `test_blocking_mid_conversation_…` expects `CANCELLED`, `REJECTED` (fails in every PostgreSQL run; passes on SQLite). `_requests_between` in `app/moderation/service.py` has no `ORDER BY`; no requirement names an order. | Unordered query in the application and a test that asserts an incidental order; decision needed | Ali (WBS-8.1) | **Open, low** (found by WBS-10.2b, nothing changed) | fails only on PostgreSQL |
 
 ### Other observations
 
@@ -113,6 +116,7 @@ Test status: **xfail** = strict xfail (fails the run once fixed, so the marker m
 ## What these results do and do not show
 
 * Verified locally: behaviour of the application code on SQLite with a frozen clock.
+* PostgreSQL (disposable local database, WBS-10.2b): migrations through head, the integration and end-to-end tests, and row locks under contention (`test_e2e_pg_concurrency.py`: a held lock, two simultaneous requests, PostgreSQL reporting two waiting backends). Results and reproduction: `tests/WBS-10.2b-RESULTS.md`, `tests/pg_run.ps1`.
 * Prerequisite, not done: an administrator account on staging (see E2E-D6). Administrator steps there cannot be run until it exists.
 * Not verified: PostgreSQL locking and concurrency, real e-mail, real FCM delivery, HTTPS/WSS on Render,
-  a real server restart over 23:59, real devices. These are the subject of WBS-10.2b.
+  a real server restart over 23:59, real devices. The staging suite (`tests/staging/`) is prepared but has NOT been run against staging; WBS-10.2b is not complete until it passes there.
