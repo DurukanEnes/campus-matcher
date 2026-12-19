@@ -226,6 +226,19 @@ def revoke_all_sessions(db: Session, user_id: int, now: datetime | None = None) 
     return result.rowcount
 
 
+def is_session_active(db: Session, session_id: int, user_id: int) -> bool:
+    """For long-lived connections, which outlive the check of their access token.
+    Reads the database on every call, not the objects already loaded."""
+    found = db.scalar(
+        select(AuthSession.id).where(
+            AuthSession.id == session_id,
+            AuthSession.user_id == user_id,
+            AuthSession.revoked_at.is_(None),
+        )
+    )
+    return found is not None
+
+
 def user_for_access_token(db: Session, access_token: str) -> User:
     """Raises tokens.TokenError or AuthError; used by the get_current_user dependency."""
     claims = tokens.decode_access_token(access_token)

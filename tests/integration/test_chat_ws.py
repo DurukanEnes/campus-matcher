@@ -8,15 +8,18 @@ from datetime import time as clock_time
 
 import pg_support
 import pytest
-from conftest import _sqlite_metadata
+from conftest import DEFAULT_PASSWORD, _sqlite_metadata
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from starlette.websockets import WebSocketDisconnect
 
 from app import main
 from app.activities import cleanup
 from app.activities.service import now_local
+from app.auth import mailer
+from app.auth import service as auth_service
 from app.chat import access, router
 from app.chat.schemas import (
     CLOSE_ACTIVITY_ENDED,
@@ -620,3 +623,233 @@ def test_a_block_does_not_reveal_itself_in_the_status_answer(
 
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == "CHAT_FORBIDDEN"
+
+
+# --- the login session of an open socket (FR-03, FR-24) ----------------------
+
+
+def bearer(issued):
+    return {"Authorization": f"Bearer {issued.access_token}"}
+
+
+def log_out(client, issued):
+    response = client.post("/auth/logout", json={"refresh_token": issued.refresh_token})
+    assert response.status_code == 204, response.text
+
+
+def reset_password(client, monkeypatch, email):
+    codes = []
+    monkeypatch.setattr(
+        mailer, "send_password_reset_code", lambda to, code, minutes: codes.append(code)
+    )
+    asked = client.post("/auth/password-reset/request", json={"email": email})
+    assert asked.status_code == 204, asked.text
+    done = client.post(
+        "/auth/password-reset/confirm",
+        json={"email": email, "code": codes[-1], "new_password": DEFAULT_PASSWORD + "9"},
+    )
+    assert done.status_code == 204, done.text
+
+
+def stored_from_socket(db):
+    db.rollback()
+    return [m.client_message_id for m in db.query(Message).filter(Message.client_message_id.isnot(None))]
+
+
+def assert_still_open(ws):
+    ws.send_json({"type": "unknown"})
+    assert ws.receive_json()["code"] == "INVALID_FRAME"
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        {"type": "message", "client_message_id": "after", "content": "after logout"},
+        {"type": "unknown"},
+    ],
+)
+def test_after_logout_any_frame_closes_the_socket(ws_client, make_chat, db, frame):
+    ctx = make_chat()
+    issued = auth_service.start_session(db, ctx.owner)
+    with ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as ws:
+        authenticate(ws, issued.access_token)
+        log_out(ws_client, issued)
+
+        ws.send_json(frame)
+
+        assert expect_close(ws) == CLOSE_UNAUTHENTICATED
+    assert stored_from_socket(db) == []
+
+
+def test_after_logout_a_new_message_is_not_delivered_and_the_socket_is_closed(
+    ws_client, make_chat, token_for, db, pushes
+):
+    ctx = make_chat()
+    issued = auth_service.start_session(db, ctx.requester)
+    with (
+        ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as owner_ws,
+        ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as requester_ws,
+    ):
+        authenticate(owner_ws, token_for(ctx.owner))
+        authenticate(requester_ws, issued.access_token)
+        log_out(ws_client, issued)
+
+        send_message(owner_ws, "c-1", "Hello")
+
+        assert expect_close(requester_ws) == CLOSE_UNAUTHENTICATED  # no frame before it
+        assert owner_ws.receive_json()["type"] == "ack"
+        assert_still_open(owner_ws)
+    assert stored_from_socket(db) == ["c-1"]
+    assert [user_id for user_id, _ in pushes] == [ctx.requester.id]  # counts as offline
+
+
+def test_logout_on_one_device_leaves_the_other_device_connected(
+    ws_client, make_chat, token_for, db, pushes
+):
+    ctx = make_chat()
+    phone = auth_service.start_session(db, ctx.requester)
+    tablet = auth_service.start_session(db, ctx.requester)
+    url = f"/ws/chats/{ctx.chat.id}"
+    with (
+        ws_client.websocket_connect(url) as owner_ws,
+        ws_client.websocket_connect(url) as phone_ws,
+        ws_client.websocket_connect(url) as tablet_ws,
+    ):
+        authenticate(owner_ws, token_for(ctx.owner))
+        authenticate(phone_ws, phone.access_token)
+        authenticate(tablet_ws, tablet.access_token)
+        log_out(ws_client, phone)
+
+        send_message(owner_ws, "o-1", "Hello")
+        assert tablet_ws.receive_json()["message"]["content"] == "Hello"
+        assert expect_close(phone_ws) == CLOSE_UNAUTHENTICATED
+        assert owner_ws.receive_json()["type"] == "ack"
+        send_message(tablet_ws, "t-1", "Hi")
+        assert owner_ws.receive_json()["message"]["content"] == "Hi"
+        assert tablet_ws.receive_json()["type"] == "ack"
+        assert_still_open(owner_ws)
+    assert pushes == []  # the tablet was online
+
+
+def test_a_password_reset_closes_the_sockets_of_every_device(
+    ws_client, make_chat, token_for, db, monkeypatch, pushes
+):
+    ctx = make_chat()
+    phone = auth_service.start_session(db, ctx.requester)
+    tablet = auth_service.start_session(db, ctx.requester)
+    url = f"/ws/chats/{ctx.chat.id}"
+    with (
+        ws_client.websocket_connect(url) as owner_ws,
+        ws_client.websocket_connect(url) as phone_ws,
+        ws_client.websocket_connect(url) as tablet_ws,
+    ):
+        authenticate(owner_ws, token_for(ctx.owner))
+        authenticate(phone_ws, phone.access_token)
+        authenticate(tablet_ws, tablet.access_token)
+        reset_password(ws_client, monkeypatch, ctx.requester.email)
+
+        send_message(phone_ws, "p-1", "Hello")
+        assert expect_close(phone_ws) == CLOSE_UNAUTHENTICATED
+        send_message(owner_ws, "o-1", "Hello")
+        assert expect_close(tablet_ws) == CLOSE_UNAUTHENTICATED
+        assert owner_ws.receive_json()["type"] == "ack"
+        assert_still_open(owner_ws)
+    assert stored_from_socket(db) == ["o-1"]
+
+
+def test_a_token_refresh_keeps_the_socket_working(ws_client, make_chat, db, pushes):
+    ctx = make_chat()
+    issued = auth_service.start_session(db, ctx.owner)
+    with ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as ws:
+        authenticate(ws, issued.access_token)
+        response = ws_client.post("/auth/refresh", json={"refresh_token": issued.refresh_token})
+        assert response.status_code == 200, response.text
+
+        send_message(ws, "c-1", "Hello")
+
+        assert ws.receive_json()["type"] == "ack"
+
+
+def test_a_resend_after_logout_does_not_return_the_stored_message(ws_client, make_chat, db, pushes):
+    ctx = make_chat()
+    issued = auth_service.start_session(db, ctx.owner)
+    with ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as ws:
+        authenticate(ws, issued.access_token)
+        send_message(ws, "c-1", "Hello")
+        assert ws.receive_json()["type"] == "ack"
+        log_out(ws_client, issued)
+
+        send_message(ws, "c-1", "Hello")
+
+        assert expect_close(ws) == CLOSE_UNAUTHENTICATED
+
+
+def test_a_session_that_ends_while_a_message_is_saved_gets_no_ack(
+    ws_client, make_chat, token_for, db, monkeypatch, pushes
+):
+    ctx = make_chat()
+    save = router.service.save_message
+
+    def save_then_end_the_session(session, chat_id, sender_id, *args):
+        saved = save(session, chat_id, sender_id, *args)
+        auth_service.revoke_all_sessions(session, sender_id)
+        return saved
+
+    with (
+        ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as owner_ws,
+        ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as requester_ws,
+    ):
+        authenticate(owner_ws, token_for(ctx.owner))
+        authenticate(requester_ws, token_for(ctx.requester))
+        monkeypatch.setattr(router.service, "save_message", save_then_end_the_session)
+
+        send_message(owner_ws, "c-1", "Hello")
+
+        assert expect_close(owner_ws) == CLOSE_UNAUTHENTICATED
+        assert requester_ws.receive_json()["message"]["content"] == "Hello"  # it was stored
+    assert stored_from_socket(db) == ["c-1"]
+
+
+def fail_session_check_of(monkeypatch, failing_user_id):
+    check = auth_service.is_session_active
+
+    def broken(session, session_id, user_id):
+        if user_id == failing_user_id:
+            raise OperationalError("SELECT", {}, Exception("database is unavailable"))
+        return check(session, session_id, user_id)
+
+    monkeypatch.setattr(auth_service, "is_session_active", broken)
+
+
+def test_nothing_is_stored_when_the_sender_cannot_be_checked(
+    ws_client, make_chat, token_for, db, monkeypatch
+):
+    ctx = make_chat()
+    with ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as ws:
+        authenticate(ws, token_for(ctx.owner))
+        fail_session_check_of(monkeypatch, ctx.owner.id)
+
+        send_message(ws, "c-1", "Hello")
+
+        assert expect_close(ws) == router.CLOSE_INTERNAL_ERROR
+    assert stored_from_socket(db) == []
+
+
+def test_nothing_is_delivered_when_the_receiver_cannot_be_checked(
+    ws_client, make_chat, token_for, monkeypatch, pushes
+):
+    ctx = make_chat()
+    with (
+        ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as owner_ws,
+        ws_client.websocket_connect(f"/ws/chats/{ctx.chat.id}") as requester_ws,
+    ):
+        authenticate(owner_ws, token_for(ctx.owner))
+        authenticate(requester_ws, token_for(ctx.requester))
+        fail_session_check_of(monkeypatch, ctx.requester.id)
+
+        send_message(owner_ws, "c-1", "Hello")
+
+        assert expect_close(requester_ws) == router.CLOSE_INTERNAL_ERROR
+        assert owner_ws.receive_json()["type"] == "ack"
+        assert_still_open(owner_ws)
+    assert [user_id for user_id, _ in pushes] == [ctx.requester.id]

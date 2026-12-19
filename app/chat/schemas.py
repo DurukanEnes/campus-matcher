@@ -20,6 +20,9 @@ Connection flow:
 
 Before connecting, GET /chats/{chat_id} tells whether the member can write.
 
+The server closes with CLOSE_UNAUTHENTICATED also when the login session has
+ended since step 2, and with 1011 when it cannot check the session.
+
 Invalid frames get {"type": "error", "code": ..., "message": ...} and the socket stays open.
 """
 
