@@ -37,7 +37,7 @@ const errorMessages: Record<AuthErrorCode, string> = {
   INVALID_CREDENTIALS: "E-mail or password is wrong.",
   LOGIN_LOCKED: "Too many failed logins. Try again in 15 minutes, or reset your password.",
   RATE_LIMITED: "Too many requests. Wait a moment and try again.",
-  ACCOUNT_DELETION_UNAVAILABLE: "Account deletion isn’t available right now. Try again later.",
+  REGISTRATION_CHANGED: "This address was registered again with another password. Go back and register once more.",
   EMAIL_NOT_VERIFIED: "Verify your e-mail before logging in.",
   ACCOUNT_SUSPENDED: "This account is suspended. You can log in again when the suspension ends.",
   SESSION_EXPIRED: "Your session has ended. Log in again.",
@@ -101,7 +101,7 @@ export function RegisterScreen() {
     setSubmitting(true);
     try {
       const { email } = await service.register({ ...form, email: normalizeEmail(form.email) });
-      navigation.navigate("VerifyEmail", { email });
+      navigation.navigate("VerifyEmail", { email, password: form.password });
     } catch (error) {
       const code = errorCode(error);
       if (code === "INVALID_EMAIL_DOMAIN" || code === "EMAIL_TAKEN") setErrors({ email: errorMessages[code] });
@@ -146,7 +146,7 @@ export function VerifyEmailScreen() {
 
     setSubmitting(true);
     try {
-      signIn(await service.verifyEmail(params.email, code.trim()));
+      signIn(await service.verifyEmail(params.email, code.trim(), params.password));
       goHome(navigation);
     } catch (verifyError) {
       setCodeError(messageFor(verifyError));
@@ -185,7 +185,7 @@ export function LoginScreen() {
   const [form, setForm] = useState<LoginInput>({ email: params?.email ?? "", password: "" });
   const [errors, setErrors] = useState<FieldErrors<LoginInput>>({});
   const [formError, setFormError] = useState<string>();
-  const [unverifiedEmail, setUnverifiedEmail] = useState<string>();
+  const [unverified, setUnverified] = useState<{ email: string; password: string }>();
   const [locked, setLocked] = useState(false);
   const [info, setInfo] = useState(
     params?.passwordReset ? "Your password was changed. Log in with your new password." : undefined,
@@ -200,7 +200,7 @@ export function LoginScreen() {
     const fieldErrors = validateLogin(form);
     setErrors(fieldErrors);
     setFormError(undefined);
-    setUnverifiedEmail(undefined);
+    setUnverified(undefined);
     setLocked(false);
     setInfo(undefined);
     if (Object.keys(fieldErrors).length > 0) return;
@@ -212,7 +212,7 @@ export function LoginScreen() {
       goHome(navigation);
     } catch (error) {
       setFormError(messageFor(error));
-      if (errorCode(error) === "EMAIL_NOT_VERIFIED") setUnverifiedEmail(email);
+      if (errorCode(error) === "EMAIL_NOT_VERIFIED") setUnverified({ email, password: form.password });
       if (errorCode(error) === "LOGIN_LOCKED") setLocked(true);
     } finally {
       setSubmitting(false);
@@ -230,8 +230,8 @@ export function LoginScreen() {
       <FormMessage text={info} tone="info" />
       <FormMessage text={formError} />
       {locked ? <Button label="Reset password" variant="secondary" onPress={forgotPassword} /> : null}
-      {unverifiedEmail ? (
-        <Button label="Enter verification code" variant="secondary" onPress={() => navigation.navigate("VerifyEmail", { email: unverifiedEmail })} />
+      {unverified ? (
+        <Button label="Enter verification code" variant="secondary" onPress={() => navigation.navigate("VerifyEmail", unverified)} />
       ) : null}
       <Button label={submitting ? "Logging in…" : "Log in"} onPress={submit} disabled={submitting} />
       <Text accessibilityRole="link" style={styles.switch} onPress={() => navigation.navigate("Register")}>

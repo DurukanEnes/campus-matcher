@@ -88,11 +88,12 @@ export function createMockAuthService(
       return { email: normalized };
     },
 
-    async verifyEmail(email, code) {
+    async verifyEmail(email, code, password) {
       const normalized = normalizeEmail(email);
       const user = users.get(normalized);
       if (!user) throw new AuthError("INVALID_CODE");
       checkCode(pendingCodes.get(normalized), code);
+      if (user.password !== password) throw new AuthError("REGISTRATION_CHANGED");
       pendingCodes.delete(normalized);
       user.verified = true;
       return toSession(user);

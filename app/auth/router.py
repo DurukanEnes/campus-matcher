@@ -62,13 +62,14 @@ def register(body: RegisterRequest, db: DbSession) -> RegisterResponse:
 @router.post(
     "/verify-email",
     response_model=TokenResponse,
-    responses={400: {"model": ErrorResponse}},
+    responses={code: {"model": ErrorResponse} for code in (400, 409)},
 )
 def verify_email(body: VerifyEmailRequest, db: DbSession) -> TokenResponse:
     """FR-02. Activates the account and signs the member in.
-    400 INVALID_CODE, CODE_EXPIRED, or TOO_MANY_ATTEMPTS (request a new code)."""
+    400 INVALID_CODE, CODE_EXPIRED, or TOO_MANY_ATTEMPTS (request a new code).
+    409 REGISTRATION_CHANGED: the address was registered again with another password."""
     try:
-        return _token_response(registration.verify_email(db, body.email, body.code))
+        return _token_response(registration.verify_email(db, body.email, body.code, body.password))
     except service.AuthError as exc:
         raise _registration_exception(exc) from exc
 

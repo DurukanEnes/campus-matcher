@@ -591,6 +591,19 @@ describe("admin review (US-14, FR-22, FR-23)", () => {
     expect(screen.queryByText("Account suspended")).toBeNull();
   });
 
+  test("a report of a deleted account can be dismissed but not suspended", async () => {
+    const backend = await withReport();
+    const service = backend.moderationFor(ADMIN.id);
+    const [report] = await service.listReports("open");
+    service.listReports.mockResolvedValue([{ ...report, reportedMemberId: null, reportedMember: "Deleted account" }]);
+    await renderAs(backend, ADMIN, <AdminReportsScreen />, service);
+
+    expect(await screen.findByText("This member deleted their account, so there is no account to suspend.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Suspend account" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Dismiss report" }));
+    expect(service.dismissReport).toHaveBeenCalledWith(report.id);
+  });
+
   test("an already handled report shows the reason and reloads", async () => {
     const backend = await withReport();
     const service = backend.moderationFor(ADMIN.id);
@@ -786,6 +799,27 @@ describe("mapping", () => {
       ],
     });
     expect(fromEvidenceBody({ ...detailBody, evidence: null })).toBeNull();
+  });
+
+  test("FR-25: a report of a deleted account keeps its evidence and names the account as deleted", () => {
+    const report = fromReportBody({ ...body, reporter: null, reported_member: null }, TODAY);
+    expect(report).toMatchObject({
+      reporter: "Deleted account",
+      reportedMemberId: null,
+      reportedMember: "Deleted account",
+      reportedMemberSuspended: false,
+      suspension: null,
+      title: "Deleted account",
+    });
+    const saved = {
+      ...detailBody.evidence!,
+      reported_member_profile: { ...detailBody.evidence!.reported_member_profile, display_name: "Ada Demir" },
+    };
+    const evidence = fromEvidenceBody({ ...detailBody, reporter: null, reported_member: null, evidence: saved });
+    expect(evidence).toMatchObject({
+      profile: { name: "Ada Demir" },
+      messages: [{ from: "Deleted account", byReportedMember: false }, { from: "Ada Demir", byReportedMember: true }],
+    });
   });
 
   test("the request body leaves out empty details", () => {

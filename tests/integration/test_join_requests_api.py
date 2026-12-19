@@ -5,7 +5,7 @@ ignores ``FOR UPDATE``; PostgreSQL supplies the row-locking guarantees used by
 the router in production.
 """
 
-from datetime import date, time
+from datetime import datetime, time, timedelta
 
 import pg_support
 import pytest
@@ -14,6 +14,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.activities.service import ISTANBUL, now_local
 from app.auth import service as auth_service
 from app.auth.passwords import hash_password
 from app.database.base import Base
@@ -141,7 +142,7 @@ def create_activity(db, owner: User, *, status: str = "OPEN") -> ActivityPost:
         owner_id=owner.id,
         category_id=category.id,
         venue_id=venue.id,
-        planned_date=date(2026, 12, 7),
+        planned_date=now_local().date() + timedelta(days=1),
         start_time=time(14, 0),
         end_time=time(16, 0),
         status=status,
@@ -170,6 +171,27 @@ def create_request(db, activity: ActivityPost, requester: User, message="Can I j
 
 def error_code(response) -> str:
     return response.json()["detail"]["code"]
+
+
+@pytest.mark.parametrize("minutes_after_end, expected", [(-1, 201), (0, 409)], ids=["running", "ended"])
+def test_a_post_cannot_be_joined_after_its_window_ended(
+    client, db, make_user, auth_headers, monkeypatch, notification_calls, minutes_after_end, expected
+):
+    """FR-10: nobody can join a post once its window has ended, also before the 23:59 deletion."""
+    activity = create_activity(db, make_user("owner@itu.edu.tr"))
+    end = datetime.combine(activity.planned_date, activity.end_time, tzinfo=ISTANBUL)
+    monkeypatch.setattr(join_requests, "_now", lambda: end + timedelta(minutes=minutes_after_end))
+
+    response = client.post(
+        f"/activities/{activity.id}/requests",
+        json={"request_message": "Can I join?"},
+        headers=auth_headers(make_user("requester@itu.edu.tr")),
+    )
+
+    assert response.status_code == expected
+    if expected == 409:
+        assert response.json()["detail"]["code"] == "ACTIVITY_NOT_OPEN"
+        assert notification_calls == []
 
 
 def test_create_request_succeeds_and_notifies_owner(
@@ -383,7 +405,7 @@ def test_owner_can_get_incoming_requests_with_requester_profile(
                 "owner_name": None,
                 "category": "Library",
                 "venue": "Mustafa İnan Library",
-                "planned_date": "2026-12-07",
+                "planned_date": activity.planned_date.isoformat(),
                 "start_time": "14:00:00",
                 "end_time": "16:00:00",
             },

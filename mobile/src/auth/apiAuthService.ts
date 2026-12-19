@@ -28,7 +28,7 @@ const KNOWN_CODES: ReadonlySet<AuthErrorCode> = new Set<AuthErrorCode>([
   "INVALID_CREDENTIALS",
   "LOGIN_LOCKED",
   "RATE_LIMITED",
-  "ACCOUNT_DELETION_UNAVAILABLE",
+  "REGISTRATION_CHANGED",
   "EMAIL_NOT_VERIFIED",
   "ACCOUNT_SUSPENDED",
 ]);
@@ -87,8 +87,8 @@ export function createApiAuthService(client: AuthHttpClient = apiClient, now: ()
       return { email: data.email };
     },
 
-    async verifyEmail(email, code) {
-      return toSession(await call<TokenResponse>("/auth/verify-email", { email, code }), now());
+    async verifyEmail(email, code, password) {
+      return toSession(await call<TokenResponse>("/auth/verify-email", { email, code, password }), now());
     },
 
     async resendCode(email) {
@@ -114,7 +114,7 @@ export function createApiAuthService(client: AuthHttpClient = apiClient, now: ()
     async deleteAccount(_user, password) {
       // The shared client adds the access token; a wrong password answers 401 INVALID_CREDENTIALS.
       try {
-        await client.delete("/me", { data: { password } });
+        await client.delete("/users/me", { data: { password } });
       } catch (error) {
         throw toAuthError(error);
       }

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.activities import matches
 from app.auth import service as auth_service
@@ -119,6 +119,7 @@ def _requests_between(first_id: int, second_id: int):
                 and_(JoinRequest.requester_id == second_id, ActivityPost.owner_id == first_id),
             )
         )
+        .order_by(JoinRequest.id)
     )
 
 
@@ -329,15 +330,25 @@ def purge_expired_evidence(db: Session, now: datetime | None = None) -> int:
     return result.rowcount
 
 
-def _report_out(db: Session, report: Report, now: datetime) -> dict:
-    reporter = db.get(User, report.reporter_id)
-    reported = db.get(User, report.reported_user_id)
-    evidence = _live_evidence(report, now)
-    earlier = db.scalar(
-        select(func.count())
-        .select_from(Report)
-        .where(Report.reported_user_id == reported.id, Report.id != report.id)
+def _member(db: Session, user_id: int | None) -> User | None:
+    """None for a member who deleted their account (FR-25)."""
+    return db.get(User, user_id) if user_id is not None else None
+
+
+def _report_counts(db: Session, member_ids: set[int]) -> dict[int, int]:
+    """How many reports there are about each member."""
+    rows = db.execute(
+        select(Report.reported_user_id, func.count())
+        .where(Report.reported_user_id.in_(member_ids))
+        .group_by(Report.reported_user_id)
     )
+    return {member_id: count for member_id, count in rows}
+
+
+def _report_out(db: Session, report: Report, now: datetime, counts: dict[int, int]) -> dict:
+    reporter = _member(db, report.reporter_id)
+    reported = _member(db, report.reported_user_id)
+    evidence = _live_evidence(report, now)
     return {
         "id": report.id,
         "reason": report.reason,
@@ -345,17 +356,36 @@ def _report_out(db: Session, report: Report, now: datetime) -> dict:
         "status": report.status,
         "created_at": report.created_at,
         "reviewed_at": report.reviewed_at,
-        "reporter": MemberSummary(user_id=reporter.id, display_name=reporter.display_name),
+        "reporter": MemberSummary(user_id=reporter.id, display_name=reporter.display_name)
+        if reporter
+        else None,
         "reported_member": ReportedMemberOut(
             user_id=reported.id,
             display_name=reported.display_name,
             email=reported.email,
             status=reported.status,
             suspended_until=reported.suspended_until,
-        ),
+        )
+        if reported
+        else None,
         "post": _post_out(db, report.reported_post_id) or (evidence.post if evidence else None),
-        "earlier_report_count": earlier,
+        # The count includes this report.
+        "earlier_report_count": counts.get(reported.id, 1) - 1 if reported else 0,
     }
+
+
+def _load_for_reports(db: Session, reports: list[Report]) -> list:
+    """Reads everything `_report_out` looks up, in a fixed number of queries. The
+    session finds these rows by ID while the caller keeps the returned list."""
+    user_ids = {r.reporter_id for r in reports} | {r.reported_user_id for r in reports}
+    post_ids = {r.reported_post_id for r in reports}
+    users = db.scalars(
+        select(User).where(User.id.in_(user_ids - {None})).options(selectinload(User.profile))
+    ).all()
+    posts = db.scalars(select(ActivityPost).where(ActivityPost.id.in_(post_ids - {None}))).all()
+    categories = db.scalars(select(Category).where(Category.id.in_({p.category_id for p in posts}))).all()
+    venues = db.scalars(select(Venue).where(Venue.id.in_({p.venue_id for p in posts}))).all()
+    return [*users, *posts, *categories, *venues]
 
 
 def list_reports(db: Session, state: str = "open", now: datetime | None = None) -> list[ReportOut]:
@@ -369,7 +399,12 @@ def list_reports(db: Session, state: str = "open", now: datetime | None = None) 
         if state == "handled":
             query = query.where(Report.status.not_in(OPEN_REPORT))
         query = query.order_by(Report.created_at.desc(), Report.id.desc())
-    return [ReportOut(**_report_out(db, report, now)) for report in db.scalars(query)]
+    reports = db.scalars(query).all()
+    loaded = _load_for_reports(db, reports)
+    counts = _report_counts(db, {r.reported_user_id for r in reports} - {None})
+    result = [ReportOut(**_report_out(db, report, now, counts)) for report in reports]
+    del loaded  # kept until here, see _load_for_reports
+    return result
 
 
 def _get_report(db: Session, report_id: int) -> Report:
@@ -382,15 +417,16 @@ def _get_report(db: Session, report_id: int) -> Report:
 def report_detail(db: Session, report_id: int, now: datetime | None = None) -> ReportDetailOut:
     now = _now(now)
     report = _get_report(db, report_id)
-    reported = db.get(User, report.reported_user_id)
+    reported = _member(db, report.reported_user_id)
+    # Reports about deleted accounts have no member, so they are not matched to each other.
     earlier = db.scalars(
         select(Report)
         .where(Report.reported_user_id == reported.id, Report.id != report.id)
         .order_by(Report.created_at.desc())
-    )
+    ).all() if reported else []
     return ReportDetailOut(
-        **_report_out(db, report, now),
-        reported_member_profile=profile_view(reported),
+        **_report_out(db, report, now, {reported.id: len(earlier) + 1} if reported else {}),
+        reported_member_profile=profile_view(reported) if reported else None,
         evidence=_live_evidence(report, now),
         earlier_reports=[
             EarlierReportOut(id=r.id, reason=r.reason, status=r.status, created_at=r.created_at)
@@ -467,6 +503,8 @@ def suspend_from_report(
     report = _get_report(db, report_id)
     if report.status not in OPEN_REPORT:
         raise AuthError(*REPORT_ALREADY_HANDLED)
+    if report.reported_user_id is None:  # the account was deleted; the report can be dismissed
+        raise AuthError(*USER_NOT_FOUND)
     suspend_user(db, admin, report.reported_user_id, duration, now)
     _close_report(db, admin, report, "RESOLVED", now)
     db.commit()

@@ -68,14 +68,16 @@ class Report(Base):
         autoincrement=True,
     )
 
-    reporter_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+    # Both become NULL when the member deletes their account (FR-25): the report
+    # and its evidence stay until the report is handled (FR-29).
+    reporter_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
-    reported_user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+    reported_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     # Set when a post is reported (FR-21); the post itself is deleted at the

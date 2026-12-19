@@ -25,7 +25,9 @@ def test_passwords_and_tokens_are_not_logged(client, outbox, make_user, monkeypa
         "/auth/register",
         json={"email": email, "password": PASSWORD, "display_name": "Synthetic"},
     )
-    verified = client.post("/auth/verify-email", json={"email": email, "code": outbox[-1][1]})
+    verified = client.post(
+        "/auth/verify-email", json={"email": email, "code": outbox[-1][1], "password": PASSWORD}
+    )
     client.post("/auth/login", json={"email": email, "password": "Wrong-pass-9"})
     signed_in = client.post("/auth/login", json={"email": email, "password": PASSWORD})
     refreshed = client.post("/auth/refresh", json={"refresh_token": signed_in.json()["refresh_token"]})

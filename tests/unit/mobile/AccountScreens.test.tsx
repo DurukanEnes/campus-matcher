@@ -83,7 +83,7 @@ describe("API auth service", () => {
 
     await service.deleteAccount(DEMO_USER, "campus123");
 
-    expect(del).toHaveBeenCalledWith("/me", { data: { password: "campus123" } });
+    expect(del).toHaveBeenCalledWith("/users/me", { data: { password: "campus123" } });
   });
 
   test("maps the login lock, the rate limit, and the deletion errors", async () => {
@@ -99,9 +99,6 @@ describe("API auth service", () => {
 
     del.mockRejectedValueOnce(apiError(401, "INVALID_CREDENTIALS"));
     expect((await caught(service.deleteAccount(DEMO_USER, "wrong"))).code).toBe("INVALID_CREDENTIALS");
-
-    del.mockRejectedValueOnce(apiError(409, "ACCOUNT_DELETION_UNAVAILABLE"));
-    expect((await caught(service.deleteAccount(DEMO_USER, "campus123"))).code).toBe("ACCOUNT_DELETION_UNAVAILABLE");
   });
 });
 
@@ -388,16 +385,15 @@ describe("delete account screen", () => {
     expect((await caught(service.login(DEMO_ACCOUNT.email, DEMO_ACCOUNT.password))).code).toBe("INVALID_CREDENTIALS");
   });
 
-  test("explains when the deletion is not possible yet", async () => {
+  test("a deletion that fails keeps the member signed in and explains why", async () => {
     const service = createMockAuthService();
     service.deleteAccount = jest.fn(async () => {
-      throw new AuthError("ACCOUNT_DELETION_UNAVAILABLE");
+      throw new AuthError("NETWORK_ERROR");
     });
     await renderSignedIn(service);
     await confirm(DEMO_ACCOUNT.password);
 
-    // Neutral on purpose: an open report about the member is not revealed.
-    expect(await screen.findByText("Account deletion isn’t available right now. Try again later.")).toBeTruthy();
+    expect(await screen.findByText("Can't reach CampusMatcher. Check your connection and try again.")).toBeTruthy();
     expect(screen.getByText(`Signed in as ${DEMO_ACCOUNT.email}`)).toBeTruthy();
   });
 });

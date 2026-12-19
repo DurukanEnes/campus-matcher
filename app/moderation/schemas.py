@@ -86,8 +86,9 @@ class ReportOut(BaseModel):
     status: ReportStatus
     created_at: datetime
     reviewed_at: datetime | None
-    reporter: MemberSummary
-    reported_member: ReportedMemberOut
+    # None after the member deleted their account (FR-25).
+    reporter: MemberSummary | None
+    reported_member: ReportedMemberOut | None
     # None for a member report, or when the post was deleted at the end of its day.
     post: ReportedPostOut | None
     # Other reports about the same member (UC-13 step 4).
@@ -126,7 +127,7 @@ class ReportEvidenceOut(BaseModel):
 
 
 class ReportDetailOut(ReportOut):
-    reported_member_profile: PublicProfileOut
+    reported_member_profile: PublicProfileOut | None
     earlier_reports: list[EarlierReportOut]
     # None for a handled report, a report older than 7 days, or one made before evidence was saved.
     evidence: ReportEvidenceOut | None = None

@@ -457,6 +457,14 @@ function ReportActions({
   onSuspend: (duration: SuspensionDuration) => void;
 }) {
   const [choice, setChoice] = useState(suspensionChoices[0]);
+  if (!report.reportedMemberId) {
+    return (
+      <View style={styles.actions}>
+        <Text style={styles.muted}>This member deleted their account, so there is no account to suspend.</Text>
+        <Button label="Dismiss report" variant="secondary" disabled={busy} onPress={onDismiss} />
+      </View>
+    );
+  }
   const confirmSuspend = () =>
     Alert.alert(
       `Suspend ${report.reportedMember} ${choice.inSentence}?`,
@@ -602,13 +610,13 @@ function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
     setBusy(false);
     loadOpenTab.current();
   };
-  const confirmLift = (report: AdminReport) =>
+  const confirmLift = (memberId: string, name: string) =>
     Alert.alert(
-      `Lift the suspension of ${report.reportedMember}?`,
+      `Lift the suspension of ${name}?`,
       "They can log in again at once. Posts and requests deleted by the suspension don’t come back.",
       [
         { text: "Cancel", style: "cancel" },
-        { text: "Lift", onPress: () => void act(() => api.service.liftSuspension(report.reportedMemberId)) },
+        { text: "Lift", onPress: () => void act(() => api.service.liftSuspension(memberId)) },
       ],
     );
 
@@ -666,8 +674,13 @@ function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
                 {selected.reportedMemberSuspended ? <Text style={styles.suspended}>Account suspended</Text> : null}
                 {selected.suspension ? <Text style={styles.muted}>{selected.suspension}</Text> : null}
               </Card>
-              {selected.reportedMemberSuspended ? (
-                <Button label="Lift suspension" variant="secondary" disabled={busy} onPress={() => confirmLift(selected)} />
+              {selected.reportedMemberSuspended && selected.reportedMemberId ? (
+                <Button
+                  label="Lift suspension"
+                  variant="secondary"
+                  disabled={busy}
+                  onPress={() => confirmLift(selected.reportedMemberId!, selected.reportedMember)}
+                />
               ) : null}
               <SectionTitle title="Evidence" />
               <ReportEvidenceSection key={selected.id} api={api} report={selected} />

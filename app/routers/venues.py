@@ -1,8 +1,9 @@
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import auth_exception
 from app.database.models.catalog import Category, Venue
 from app.notifications.dependencies import get_db
 
@@ -11,6 +12,7 @@ router = APIRouter(
     tags=["Venues"],
 )
 
+@router.get("", include_in_schema=False)
 @router.get("/")
 def get_venues(
     category: str,
@@ -21,10 +23,7 @@ def get_venues(
     )
 
     if category_record is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Category not found",
-        )
+        raise auth_exception(422, "UNKNOWN_CATEGORY", "Choose library, gym, or cafeteria as the category.")
 
     venues = db.scalars(
         select(Venue)

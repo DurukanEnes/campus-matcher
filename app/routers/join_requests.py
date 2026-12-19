@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.activities import matches
+from app.activities.service import ISTANBUL
 from app.auth.dependencies import CurrentUser, auth_exception
 from app.auth.schemas import ErrorResponse
 from app.database.dependencies import DbSession
@@ -261,6 +262,14 @@ def create_join_request(
             status.HTTP_409_CONFLICT,
             "ACTIVITY_NOT_OPEN",
             "This activity is no longer open for requests.",
+        )
+    # The feed hides a post once its window has ended (FR-10); an app that still shows it
+    # must not be able to join it either.
+    if _now() >= datetime.combine(activity.planned_date, activity.end_time, tzinfo=ISTANBUL):
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "ACTIVITY_NOT_OPEN",
+            "This activity has already ended.",
         )
 
     _ensure_not_blocked(db, current_user.id, activity.owner_id)

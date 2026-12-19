@@ -233,7 +233,7 @@ def register_member(api, outbox, email, display_name, password=PASSWORD) -> Memb
     )
     assert response.status_code == 201, response.text
     code = [sent_code for to, sent_code in outbox if to == email][-1]
-    response = api.post("/auth/verify-email", json={"email": email, "code": code})
+    response = api.post("/auth/verify-email", json={"email": email, "code": code, "password": password})
     assert response.status_code == 200, response.text
     member.adopt(response.json())
     return member

@@ -2,12 +2,15 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 
 from app.activities import cleanup
 from app.activities.router import router as activity_crud_router
 from app.auth.rate_limit import RateLimitMiddleware
 from app.auth.router import router as auth_router
+from app.auth.schemas import ErrorResponse
 from app.chat.router import router as chat_router
+from app.errors import validation_error_handler
 from app.moderation.router import admin_router as moderation_admin_router
 from app.moderation.router import router as moderation_router
 from app.notifications.router import router as notifications_router
@@ -29,7 +32,12 @@ async def lifespan(_app: FastAPI):
             await task
 
 
-app = FastAPI(title="CampusMatcher API", lifespan=lifespan)
+app = FastAPI(
+    title="CampusMatcher API",
+    lifespan=lifespan,
+    responses={422: {"model": ErrorResponse, "description": "VALIDATION_ERROR: a field is missing or wrong."}},
+)
+app.add_exception_handler(RequestValidationError, validation_error_handler)
 # NFR-15: over 100 requests a minute per member or IP address answer 429 (WBS-2.4).
 app.add_middleware(RateLimitMiddleware)
 app.include_router(auth_router)
