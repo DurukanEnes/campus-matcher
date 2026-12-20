@@ -18,8 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.activities import matches
 from app.auth.passwords import hash_password
-from app.auth.service import AuthError
-from app.database.models import ActivityPost, Chat, Match, User
+from app.database.models import ActivityPost, Chat, Match, Report, User
 from app.profiles.deletion import delete_account
 
 VERSIONS = Path(__file__).resolve().parents[2] / "alembic" / "versions"
@@ -93,17 +92,16 @@ def test_request_chat_migration_on_postgresql(monkeypatch):
                 connection.execute(text("UPDATE users SET password_hash=:password WHERE id=2"), {"password": hash_password("campus123")})
                 connection.execute(text("INSERT INTO reports (reporter_id,reported_user_id,reason,status) VALUES (1,2,'SPAM','PENDING')"))
                 monkeypatch.setattr(matches, "notify_cancelled", lambda *_: None)
-                with Session(bind=connection, join_transaction_mode="create_savepoint") as session:
-                    user = session.get(User, 2)
-                    with pytest.raises(AuthError, match="ACCOUNT_DELETION_UNAVAILABLE"):
-                        delete_account(session, user, "campus123")
-                    session.rollback()
-                connection.execute(text("DELETE FROM reports"))
+                # FR-25, FR-29: the open reports stay, without the deleted member.
+                _upgrade(connection, "b7d41c9e5a20_keep_reports_of_deleted_accounts.py")
                 with Session(bind=connection, join_transaction_mode="create_savepoint") as session:
                     delete_account(session, session.get(User, 2), "campus123")
                     assert session.get(User, 2) is None
                     assert session.get(ActivityPost, 1).status == "OPEN"
                     assert session.get(Chat, 10) is None
+                    reports = session.query(Report).all()
+                    assert len(reports) == 2
+                    assert {(r.reporter_id, r.reported_user_id) for r in reports} == {(1, None)}
             finally:
                 transaction.rollback()
     finally:

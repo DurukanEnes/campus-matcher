@@ -25,8 +25,11 @@ class RegisterResponse(BaseModel):
 
 
 class VerifyEmailRequest(BaseModel):
+    """The password is the one sent to /auth/register."""
+
     email: str = Field(min_length=3, max_length=255)
     code: str = Field(min_length=1, max_length=16)
+    password: str = Field(min_length=1, max_length=128)
 
 
 class ResendCodeRequest(BaseModel):

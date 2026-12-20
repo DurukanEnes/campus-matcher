@@ -5,7 +5,10 @@ FastAPI-free like service.py. Rules:
   letter and a digit; nobody can register as an administrator (FR-31);
 - a 6-digit code is valid for 10 minutes and for 5 wrong attempts; only the
   latest code of an address counts, so a new code makes the old one invalid;
-- a new code can be requested once a minute and 5 times an hour.
+- a new code can be requested once a minute and 5 times an hour;
+- a code activates an account only together with the password of the latest
+  registration. Anyone can register an address again while it is unverified, so
+  the code alone would activate the account with a stranger's password.
 
 The code functions are shared with password reset (password_reset.py).
 """
@@ -49,6 +52,11 @@ INVALID_CODE = (400, "INVALID_CODE", "The code is wrong. Use the latest code or 
 CODE_EXPIRED = (400, "CODE_EXPIRED", "This code has expired. Request a new code.")
 TOO_MANY_ATTEMPTS = (400, "TOO_MANY_ATTEMPTS", "Too many wrong codes. Request a new code.")
 CODE_RATE_LIMITED = (429, "CODE_RATE_LIMITED", "Wait before requesting another code.")
+REGISTRATION_CHANGED = (
+    409,
+    "REGISTRATION_CHANGED",
+    "This address was registered again with another password. Register once more to continue.",
+)
 EMAIL_UNAVAILABLE = (
     503,
     "EMAIL_UNAVAILABLE",
@@ -158,6 +166,17 @@ def find_user(db: Session, email: str) -> User | None:
     return db.scalars(select(User).where(func.lower(User.email) == email)).one_or_none()
 
 
+def _lock_pending(db: Session, user_id: int) -> User | None:
+    """Locks an account that is still unverified and reads it again, so a
+    registration and a verification at the same moment cannot mix."""
+    return db.scalars(
+        select(User)
+        .where(User.id == user_id, User.status == PENDING)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+
+
 def register(
     db: Session,
     email: str,
@@ -169,8 +188,8 @@ def register(
     returns the normalized address.
 
     A second registration for an address that was never verified replaces the
-    password and name (whoever owns the mailbox verifies it), and sends a new
-    code unless one was sent within the last minute.
+    password and name, and sends a new code unless one was sent within the last
+    minute. Only whoever knows that password can verify the address.
     """
     now = now or datetime.now(UTC)
     email = check_email(email)
@@ -181,6 +200,11 @@ def register(
         raise AuthError(*EMAIL_TAKEN)
 
     password_hash = passwords.hash_password(password)
+    if user is not None:
+        user = _lock_pending(db, user.id)
+        if user is None:  # verified while the password was hashed
+            db.rollback()
+            raise AuthError(*EMAIL_TAKEN)
     if user is None:
         user = User(
             email=email,
@@ -226,8 +250,12 @@ def resend_code(db: Session, email: str, now: datetime | None = None) -> None:
     send_code(db, email, now)
 
 
-def verify_email(db: Session, email: str, code: str, now: datetime | None = None) -> IssuedTokens:
-    """UC-01 steps 6-7: activates the account and signs the member in."""
+def verify_email(
+    db: Session, email: str, code: str, password: str, now: datetime | None = None
+) -> IssuedTokens:
+    """UC-01 steps 6-7: activates the account and signs the member in. The code
+    proves the mailbox and the password proves the registration; with another
+    password the account stays unverified and the code stays valid."""
     now = now or datetime.now(UTC)
     email = normalize_email(email)
     code = code.strip()
@@ -235,6 +263,13 @@ def verify_email(db: Session, email: str, code: str, now: datetime | None = None
     if user is None or user.status != PENDING:
         raise AuthError(*INVALID_CODE)
     latest = use_latest_code(db, email, code, now)
+    user = _lock_pending(db, user.id)
+    if user is None:  # verified by another request at the same moment
+        db.rollback()
+        raise AuthError(*INVALID_CODE)
+    if not passwords.verify_password(password, user.password_hash):
+        db.rollback()
+        raise AuthError(*REGISTRATION_CHANGED)
     latest.verified_at = now
     user.status = "ACTIVE"
     db.commit()

@@ -30,7 +30,7 @@ export type AuthErrorCode =
   | "INVALID_CREDENTIALS"
   | "LOGIN_LOCKED"
   | "RATE_LIMITED"
-  | "ACCOUNT_DELETION_UNAVAILABLE"
+  | "REGISTRATION_CHANGED"
   | "EMAIL_NOT_VERIFIED"
   | "ACCOUNT_SUSPENDED"
   | "SESSION_EXPIRED"
@@ -52,7 +52,8 @@ export class AuthError extends Error {
 
 export interface AuthService {
   register(input: RegistrationInput): Promise<{ email: string }>;
-  verifyEmail(email: string, code: string): Promise<AuthSession>;
+  /** The password is the one the member registered with: the code alone does not activate an account. */
+  verifyEmail(email: string, code: string, password: string): Promise<AuthSession>;
   resendCode(email: string): Promise<void>;
   login(email: string, password: string): Promise<AuthSession>;
   /** Exchanges a refresh token for a new session; the old refresh token stops working. */

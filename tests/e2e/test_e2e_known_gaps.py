@@ -1,18 +1,13 @@
-"""E2E-12: one open gap, one open question, and four closed gaps
+"""E2E-12: closed gaps, kept as regression tests
 (see tests/e2e/README.md).
 
-* D1 is a *confirmed* gap against the Requirements Specification, marked
-  `xfail(strict=True, raises=AssertionError)`: `strict` turns the day the behaviour is fixed into
-  a failure, so the marker must then be removed; `raises=AssertionError` means any other error
-  (a crash, a missing fixture) still fails the run and stays visible.
+* D1 was a gap until the report references became SET NULL (migration b7d41c9e5a20).
 * D3, D4, D5 were gaps until WBS-2.4 (PR #54) was merged. They are now ordinary regression tests
   with their original assertions.
-* Q1 (formerly D2, join request after the window ended) has NO test: the requirement is unclear,
-  so the observed behaviour and the open question are recorded in tests/e2e/README.md only.
+* Q1 (formerly D2, join request after the window ended) is tested in
+  tests/integration/test_join_requests_api.py.
 * D6 was blocked until WBS-8.3 (PR #61) added the server command; it is now a regression test
   (WBS-10.2b), plus a PostgreSQL-only test that runs the command as a real process.
-
-None of these tests fixes anything.
 """
 
 import os
@@ -28,14 +23,11 @@ from app.auth import mailer
 from app.database.models import Report, User
 from e2e.e2e_support import ALI, MERT, ZEYNEP, count, error_code, fresh, rows
 
-gap = pytest.mark.xfail(strict=True, raises=AssertionError)
 
-
-@gap
-# E2E-12 / E2E-D1
+# E2E-12 / E2E-D1 (closed: reports.reporter_id and reported_user_id are SET NULL)
 def test_e2e_d1_deleting_an_account_with_an_open_report_keeps_the_report(api, db, signup, admin):
     """FR-25: the account is deleted and the report snapshot is kept until the report is
-    handled (FR-29). On main the deletion is refused with 409 (reports cascade)."""
+    handled (FR-29)."""
     zeynep, mert = signup(ZEYNEP), signup(MERT)
     zeynep.report(mert)
     response = mert.call("DELETE", "/users/me", json={"password": mert.password})

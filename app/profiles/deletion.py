@@ -1,4 +1,4 @@
-"""Account deletion, with a guard until report evidence retention is integrated."""
+"""Account deletion (WBS-5.4, FR-25)."""
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
@@ -21,14 +21,12 @@ def delete_account(db: Session, member: User, password: str) -> None:
     if user is None or not verify_password(password, user.password_hash):
         raise AuthError(401, "INVALID_CREDENTIALS", "Password is incorrect.")
 
-    # The current schema cascades reports when either user is deleted. Do not
-    # silently destroy open reports while FR-29 evidence retention is absent.
-    report = db.scalar(select(Report.id).where(
+    # An open report stays with its evidence until it is handled (FR-29); the database
+    # sets its reference to this account to NULL. Handled reports go with the account.
+    db.execute(delete(Report).where(
         or_(Report.reporter_id == user.id, Report.reported_user_id == user.id),
-        Report.status.in_(("PENDING", "REVIEWING")),
-    ).limit(1))
-    if report is not None:
-        raise AuthError(409, "ACCOUNT_DELETION_UNAVAILABLE", "Account deletion is temporarily unavailable.")
+        Report.status.not_in(("PENDING", "REVIEWING")),
+    ))
 
     post_ids = db.scalars(
         select(ActivityPost.id)

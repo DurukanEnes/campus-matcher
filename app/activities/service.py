@@ -77,6 +77,13 @@ def windows_overlap(start_a: time, end_a: time, start_b: time, end_b: time) -> b
     return start_a < end_b and start_b < end_a
 
 
+def _lock_owner(db: Session, owner_id: int) -> None:
+    """One member's posts are checked and saved one at a time until the commit;
+    otherwise two requests at once would both pass the overlap check (FR-35).
+    Taken before any post lock."""
+    db.execute(select(User.id).where(User.id == owner_id).with_for_update(key_share=True))
+
+
 def _check_no_overlap(
     db: Session,
     owner_id: int,
@@ -138,6 +145,7 @@ def create_post(db: Session, owner: User, data: ActivityCreate) -> ActivityOut:
     category, venue = _resolve_category_and_venue(db, data.category, data.venue_id)
     start, end = _minute(data.start_time), _minute(data.end_time)
     validate_window(data.planned_date, start, end, now_local())
+    _lock_owner(db, owner.id)
     _check_no_overlap(db, owner.id, data.planned_date, start, end)
 
     post = ActivityPost(
@@ -177,6 +185,18 @@ def get_own_post(db: Session, owner: User, post_id: int) -> ActivityOut:
 
 def update_post(db: Session, owner: User, post_id: int, data: ActivityUpdate) -> ActivityOut:
     post = _own_post(db, owner, post_id)
+    if post.status != OPEN:
+        raise ActivityError(*POST_NOT_OPEN)
+    _lock_owner(db, owner.id)
+    # Read again under the lock: a request may have been accepted meanwhile.
+    post = db.scalar(
+        select(ActivityPost)
+        .where(ActivityPost.id == post_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if post is None:
+        raise ActivityError(*NOT_FOUND)
     if post.status != OPEN:
         raise ActivityError(*POST_NOT_OPEN)
     changed = data.model_fields_set

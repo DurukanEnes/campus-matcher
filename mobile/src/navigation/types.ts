@@ -1,7 +1,8 @@
 export type RootStackParamList = {
   Welcome: undefined;
   Register: undefined;
-  VerifyEmail: { email: string };
+  /** The password typed on the previous screen; the API checks it together with the code. */
+  VerifyEmail: { email: string; password: string };
   /** After a password reset (FR-24) the address is filled in and the change is confirmed. */
   Login: { email?: string; passwordReset?: boolean } | undefined;
   ForgotPassword: { email?: string } | undefined;

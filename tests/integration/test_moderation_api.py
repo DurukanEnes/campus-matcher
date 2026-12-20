@@ -6,6 +6,7 @@ Done criterion: blocked users can no longer see or contact the blocking user.
 from datetime import UTC, datetime, time, timedelta
 
 import pytest
+from sqlalchemy import event
 
 from app.auth import service as auth_service
 from app.database.models import (
@@ -482,6 +483,34 @@ def test_admin_lists_open_reports_oldest_first(client, db, auth_headers, members
     assert top["post"]["venue"] == "Mustafa İnan Library"
     assert top["earlier_report_count"] == 1
     assert listed[1]["post"] is None
+
+
+def test_the_report_list_needs_the_same_number_of_queries_for_every_length(
+    db, members, make_post, make_user
+):
+    def queries_for_list():
+        statements = []
+        listener = lambda *args: statements.append(args[2])
+        event.listen(db.get_bind(), "before_cursor_execute", listener)
+        try:
+            db.expunge_all()
+            return len(moderation.list_reports(db)), len(statements)
+        finally:
+            event.remove(db.get_bind(), "before_cursor_execute", listener)
+
+    post_id = make_post(members["mert"]).id
+    member_id = members["mert"].id
+    reporters = [make_user(email=f"reporter{n}@itu.edu.tr") for n in range(6)]
+    for reporter in reporters[:2]:
+        moderation.create_report(db, reporter, moderation.ReportRequest(post_id=post_id, reason="SPAM"))
+    two, queries_for_two = queries_for_list()
+    for reporter in reporters[2:]:
+        moderation.create_report(
+            db, db.merge(reporter), moderation.ReportRequest(reported_user_id=member_id, reason="SPAM")
+        )
+    six, queries_for_six = queries_for_list()
+    assert (two, six) == (2, 6)
+    assert queries_for_six == queries_for_two
 
 
 def test_admin_sees_report_details_with_profile_and_earlier_reports(client, db, auth_headers, members):

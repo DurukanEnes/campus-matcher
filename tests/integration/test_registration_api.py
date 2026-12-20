@@ -19,8 +19,8 @@ def register(client, email=EMAIL, password=PASSWORD, display_name="Zeynep", **ex
     return client.post("/auth/register", json=body)
 
 
-def verify(client, code, email=EMAIL):
-    return client.post("/auth/verify-email", json={"email": email, "code": code})
+def verify(client, code, email=EMAIL, password=PASSWORD):
+    return client.post("/auth/verify-email", json={"email": email, "code": code, "password": password})
 
 
 def resend(client, email=EMAIL):
@@ -129,12 +129,60 @@ def test_registering_an_unverified_address_again_replaces_the_password(db, outbo
     registration.register(db, EMAIL, "second-pass2", "Second", now=start + timedelta(seconds=10))
     assert len(outbox) == 1  # the first code is still valid and was sent < 1 minute ago
 
-    registration.verify_email(db, EMAIL, outbox[0][1], now=start + timedelta(seconds=20))
+    registration.verify_email(db, EMAIL, outbox[0][1], "second-pass2", now=start + timedelta(seconds=20))
     user = db.query(User).one()
     assert user.display_name == "Second"
     assert service.login(db, EMAIL, "second-pass2").user.id == user.id
     with pytest.raises(service.AuthError):
         service.login(db, EMAIL, "first-pass1")
+
+
+@pytest.mark.parametrize("seconds_later", [10, 120], ids=["same-code", "new-code"])
+def test_a_stranger_cannot_take_over_an_unverified_address(db, outbox, seconds_later):
+    """Anyone can register an unverified address again, which replaces the password. The owner of
+    the mailbox must not activate the account with that password by entering the code."""
+    start = datetime.now(UTC)
+    registration.register(db, EMAIL, PASSWORD, "Zeynep", now=start)
+    later = start + timedelta(seconds=seconds_later)
+    registration.register(db, EMAIL, "stranger-pass1", "Stranger", now=later)
+    assert len(outbox) == (1 if seconds_later < 60 else 2)
+
+    with pytest.raises(service.AuthError) as exc:
+        registration.verify_email(db, EMAIL, outbox[-1][1], PASSWORD, now=later + timedelta(seconds=5))
+    assert (exc.value.status_code, exc.value.code) == (409, "REGISTRATION_CHANGED")
+    assert db.query(User).one().status == "PENDING"
+
+    # The owner registers once more; the code they already have works with their own password.
+    again = later + timedelta(seconds=10)
+    registration.register(db, EMAIL, PASSWORD, "Zeynep", now=again)
+    issued = registration.verify_email(db, EMAIL, outbox[-1][1], PASSWORD, now=again)
+    assert issued.user.display_name == "Zeynep"
+    assert service.login(db, EMAIL, PASSWORD).user.id == issued.user.id
+    with pytest.raises(service.AuthError):
+        service.login(db, EMAIL, "stranger-pass1")
+
+
+def test_a_registration_that_meets_a_verification_does_not_change_the_password(db, outbox, monkeypatch):
+    """The account is verified while the second registration is still hashing its password."""
+    registration.register(db, EMAIL, PASSWORD, "Zeynep")
+    hash_password = registration.passwords.hash_password
+
+    def verify_meanwhile(password):
+        monkeypatch.setattr(registration.passwords, "hash_password", hash_password)
+        registration.verify_email(db, EMAIL, outbox[0][1], PASSWORD)
+        return hash_password(password)
+
+    monkeypatch.setattr(registration.passwords, "hash_password", verify_meanwhile)
+    with pytest.raises(service.AuthError) as exc:
+        registration.register(db, EMAIL, "stranger-pass1", "Stranger")
+    assert exc.value.code == "EMAIL_TAKEN"
+    assert service.login(db, EMAIL, PASSWORD).user.display_name == "Zeynep"
+
+
+def test_verification_needs_the_password(client, outbox):
+    register(client)
+    response = client.post("/auth/verify-email", json={"email": EMAIL, "code": outbox[0][1]})
+    assert response.status_code == 422
 
 
 # --- Verify (FR-02) ---------------------------------------------------------------
@@ -215,10 +263,10 @@ def test_code_expires_exactly_after_10_minutes(db, outbox):
     sent_at = datetime.now(UTC)
     registration.register(db, EMAIL, PASSWORD, "Zeynep", now=sent_at)
     with pytest.raises(service.AuthError) as exc:
-        registration.verify_email(db, EMAIL, outbox[0][1], now=sent_at + registration.CODE_TTL)
+        registration.verify_email(db, EMAIL, outbox[0][1], PASSWORD, now=sent_at + registration.CODE_TTL)
     assert exc.value.code == "CODE_EXPIRED"
     issued = registration.verify_email(
-        db, EMAIL, outbox[0][1], now=sent_at + registration.CODE_TTL - timedelta(seconds=1)
+        db, EMAIL, outbox[0][1], PASSWORD, now=sent_at + registration.CODE_TTL - timedelta(seconds=1)
     )
     assert issued.user.status == "ACTIVE"
 
@@ -232,9 +280,9 @@ def test_new_code_makes_the_old_one_invalid(db, outbox):
         pytest.skip("both random codes are equal (1 in a million)")
     later = start + timedelta(minutes=3)
     with pytest.raises(service.AuthError) as exc:
-        registration.verify_email(db, EMAIL, old_code, now=later)
+        registration.verify_email(db, EMAIL, old_code, PASSWORD, now=later)
     assert exc.value.code == "INVALID_CODE"
-    assert registration.verify_email(db, EMAIL, new_code, now=later).user.status == "ACTIVE"
+    assert registration.verify_email(db, EMAIL, new_code, PASSWORD, now=later).user.status == "ACTIVE"
 
 
 def test_code_is_not_stored_in_plain_text(client, db, outbox):

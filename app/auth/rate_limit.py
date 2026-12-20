@@ -1,8 +1,9 @@
 """Request limit (WBS-2.4, NFR-15): over 100 requests a minute answer 429.
 
 A client is the signed-in member (user ID from a valid access token) or,
-without one, the IP address; Uvicorn takes it from the proxy's
-X-Forwarded-For header (--proxy-headers). The window slides: a request counts
+without one, the IP address. On Render it comes from CF-Connecting-IP, which
+Render's Cloudflare proxy always sets itself: a client can write its own values into
+X-Forwarded-For, the header Uvicorn reads (--proxy-headers). The window slides: a request counts
 for 60 seconds after it was made.
 
 The counters live in memory. That is correct because the backend runs as
@@ -69,6 +70,15 @@ class RateLimiter:
 limiter = RateLimiter()
 
 
+def _client_address(scope: dict) -> str:
+    if os.getenv("RENDER"):  # set by Render; elsewhere any client could send the header
+        for name, value in scope.get("headers", []):
+            if name == b"cf-connecting-ip" and value.strip():
+                return value.decode("latin-1").strip()
+    client = scope.get("client")
+    return client[0] if client else "unknown"
+
+
 def client_key(scope: dict) -> str:
     for name, value in scope.get("headers", []):
         if name == b"authorization":
@@ -78,8 +88,7 @@ def client_key(scope: dict) -> str:
                     return f"user:{tokens.decode_access_token(token.strip()).user_id}"
                 except (tokens.TokenError, RuntimeError):  # RuntimeError: no JWT_SECRET
                     break  # an invalid token counts against the IP address
-    client = scope.get("client")
-    return f"ip:{client[0] if client else 'unknown'}"
+    return f"ip:{_client_address(scope)}"
 
 
 class RateLimitMiddleware:

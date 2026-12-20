@@ -3,7 +3,7 @@ persistence, de-duplication, push for an offline member, and the end of the day.
 
 import asyncio
 import time as clock
-from datetime import date
+from datetime import date, timedelta
 from datetime import time as clock_time
 
 import pg_support
@@ -469,7 +469,7 @@ def _open_post(db, make_user, make_venue):
         owner_id=owner.id,
         category_id=venue.category_id,
         venue_id=venue.id,
-        planned_date=now_local().date(),
+        planned_date=now_local().date() + timedelta(days=1),  # a post that has ended cannot be joined
         start_time=clock_time(10, 0),
         end_time=clock_time(11, 0),
         status="OPEN",

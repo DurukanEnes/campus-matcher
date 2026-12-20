@@ -34,19 +34,50 @@ def test_delete_owner_notifies_requester_and_removes_post(client, db, make_chat,
     assert db.query(JoinRequest).count() == 0
 
 
-def test_wrong_password_or_open_report_does_not_delete_data(client, db, make_user, auth_headers):
+def test_wrong_password_does_not_delete_data(client, db, make_user, auth_headers):
+    user = make_user()
+    response = client.request("DELETE", "/users/me", headers=auth_headers(user), json={"password": "wrong"})
+    assert response.status_code == 401
+    assert db.get(User, user.id) is not None
+
+
+def test_an_open_report_survives_both_accounts_and_can_still_be_handled(client, db, make_user, auth_headers):
+    """FR-25, FR-29: the evidence is kept until an administrator handles the report."""
+    reporter = make_user(email="reporter@itu.edu.tr", display_name="Reporter")
+    reported = make_user(email="reported@itu.edu.tr", display_name="Reported")
+    admin = auth_headers(make_user(email="admin@itu.edu.tr", role="ADMIN"))
+    report_id = client.post(
+        "/reports", headers=auth_headers(reporter), json={"reported_user_id": reported.id, "reason": "SPAM"}
+    ).json()["id"]
+
+    for user, emptied in ((reported, "reported_member"), (reporter, "reporter")):
+        headers = auth_headers(user)
+        assert client.request("DELETE", "/users/me", headers=headers, json={"password": "campus123"}).status_code == 204
+        db.expire_all()
+        (listed,) = client.get("/admin/reports", headers=admin).json()
+        assert listed["id"] == report_id and listed[emptied] is None
+
+    detail = client.get(f"/admin/reports/{report_id}", headers=admin).json()
+    assert detail["evidence"]["reported_member_profile"]["display_name"] == "Reported"
+    assert detail["reported_member_profile"] is None
+    assert detail["earlier_reports"] == [] and detail["earlier_report_count"] == 0
+
+    # Nobody is left to suspend; dismissing deletes the evidence.
+    suspended = client.post(f"/admin/reports/{report_id}/suspend", headers=admin, json={"duration": "1_DAY"})
+    assert (suspended.status_code, suspended.json()["detail"]["code"]) == (404, "USER_NOT_FOUND")
+    dismissed = client.post(f"/admin/reports/{report_id}/dismiss", headers=admin)
+    assert dismissed.status_code == 200
+    assert dismissed.json()["evidence"] is None
+
+
+def test_handled_reports_are_deleted_with_the_account(client, db, make_user, auth_headers):
     reporter = make_user(email="reporter@itu.edu.tr")
     reported = make_user(email="reported@itu.edu.tr")
-    db.add(Report(reporter_id=reporter.id, reported_user_id=reported.id, reason="SPAM", status="PENDING"))
+    db.add(Report(reporter_id=reporter.id, reported_user_id=reported.id, reason="SPAM", status="DISMISSED"))
     db.commit()
-    for user in (reporter, reported):
-        headers = auth_headers(user)
-        assert client.request("DELETE", "/users/me", headers=headers, json={"password": "wrong"}).status_code == 401
-        response = client.request("DELETE", "/users/me", headers=headers, json={"password": "campus123"})
-        assert response.status_code == 409
-        assert response.json()["detail"]["code"] == "ACCOUNT_DELETION_UNAVAILABLE"
-        assert db.get(User, user.id) is not None
-    assert db.query(Report).count() == 1
+    response = client.request("DELETE", "/users/me", headers=auth_headers(reported), json={"password": "campus123"})
+    assert response.status_code == 204
+    assert db.query(Report).count() == 0
 
 
 @pytest.mark.parametrize("suspended", ["owner", "requester"])

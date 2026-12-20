@@ -20,8 +20,8 @@ import pg_support
 import pytest
 from sqlalchemy import text
 
-from app.database.models import JoinRequest, Match
-from e2e.e2e_support import ALI, MERT, ZEYNEP, count, rows
+from app.database.models import ActivityPost, JoinRequest, Match
+from e2e.e2e_support import ALI, MERT, TOMORROW, ZEYNEP, count, rows
 
 pytestmark = pytest.mark.skipif(
     not pg_support.enabled(), reason="needs PostgreSQL row locks: set TEST_DATABASE_URL (tests/pg_run.ps1)"
@@ -116,3 +116,26 @@ def test_two_identical_requests_wait_for_the_post_lock_and_then_make_one_request
 
     assert sorted(r.status_code for r in results) == [201, 409], [(r.status_code, r.text) for r in results]
     assert count(db, JoinRequest) == 1
+
+
+def test_two_overlapping_posts_at_once_make_exactly_one_post(api, db, signup, venues):
+    """FR-35: the owner row is locked before the overlap check, so the second request sees the
+    first post. Another connection holds that row, so both requests are in flight together."""
+    zeynep = signup(ZEYNEP)
+    body = {"category": "Library", "venue_id": venues.library.id, "planned_date": TOMORROW.isoformat(),
+            "start_time": "10:00", "end_time": "11:00"}
+    connection = db.get_bind().connect()
+    transaction = connection.begin()
+    try:
+        connection.execute(text("SELECT id FROM users WHERE id = :id FOR NO KEY UPDATE"), {"id": zeynep.id})
+        threads, results, finished = send_together([lambda: zeynep.post("/activities", json=body)] * 2)
+        assert wait_for_lock_waiters(db, 2) >= 2, "PostgreSQL does not show two requests waiting for the lock"
+        assert not any(event.is_set() for event in finished)
+    finally:
+        transaction.rollback()
+        connection.close()
+    for thread in threads:
+        thread.join(timeout=60)
+
+    assert sorted(r.status_code for r in results) == [201, 409], [(r.status_code, r.text) for r in results]
+    assert count(db, ActivityPost) == 1

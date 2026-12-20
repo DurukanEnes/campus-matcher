@@ -76,7 +76,7 @@ describe("RegisterScreen", () => {
     await fillRegistration("  Zeynep@ITU.edu.tr ");
 
     await screen.findByText("Signed out");
-    expect(mockNavigate).toHaveBeenCalledWith("VerifyEmail", { email: "zeynep@itu.edu.tr" });
+    expect(mockNavigate).toHaveBeenCalledWith("VerifyEmail", { email: "zeynep@itu.edu.tr", password: "campus123" });
   });
 
   test("when the code e-mail cannot be sent, the member is asked to try again later", async () => {
@@ -102,7 +102,7 @@ describe("VerifyEmailScreen", () => {
   let now = 0;
 
   async function renderVerify() {
-    mockRouteParams = { email: "zeynep@itu.edu.tr" };
+    mockRouteParams = { email: "zeynep@itu.edu.tr", password: "campus123" };
     now = 0;
     let next = 100000;
     const service = createMockAuthService({ generateCode: () => String(next++), now: () => now });
@@ -122,6 +122,18 @@ describe("VerifyEmailScreen", () => {
 
     expect(await screen.findByText("Signed in as zeynep@itu.edu.tr")).toBeTruthy();
     expect(mockReset).toHaveBeenCalledWith({ index: 0, routes: [{ name: "Home" }] });
+  });
+
+  test("an address that was registered again with another password asks to register once more", async () => {
+    await renderVerify();
+    mockRouteParams = { email: "zeynep@itu.edu.tr", password: "older-pass1" };
+    await fireEvent.changeText(screen.getByLabelText("Verification code"), "100000");
+    await fireEvent.press(screen.getByRole("button", { name: "Verify and continue" }));
+
+    expect(
+      await screen.findByText("This address was registered again with another password. Go back and register once more."),
+    ).toBeTruthy();
+    expect(mockReset).not.toHaveBeenCalled();
   });
 
   test("a code that is not six digits is rejected before sending", async () => {
@@ -235,7 +247,7 @@ describe("LoginScreen", () => {
 
     expect(await screen.findByText("Verify your e-mail before logging in.")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Enter verification code" }));
-    expect(mockNavigate).toHaveBeenCalledWith("VerifyEmail", { email: "zeynep@itu.edu.tr" });
+    expect(mockNavigate).toHaveBeenCalledWith("VerifyEmail", { email: "zeynep@itu.edu.tr", password: "campus123" });
   });
 
   test("a suspended account is told why it cannot log in", async () => {

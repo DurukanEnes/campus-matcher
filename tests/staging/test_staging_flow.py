@@ -214,7 +214,7 @@ def test_stg_08_block_hides_posts_declines_requests_and_unblock_restores_visibil
 # STG-09 FR-21, FR-22, FR-29: needs an administrator AND permission for report rows
 @pytest.mark.skipif(
     os.getenv("STAGING_ALLOW_REPORT_DATA") != "yes",
-    reason="reports leave rows on staging (an open report blocks account deletion, E2E-D1): set STAGING_ALLOW_REPORT_DATA=yes",
+    reason="reports leave rows on staging: set STAGING_ALLOW_REPORT_DATA=yes",
 )
 def test_stg_09_report_review_and_dismissal_delete_the_evidence(owner, third, administrator, posts):
     post = posts(owner, "report")
@@ -245,7 +245,7 @@ def test_stg_10_registration_with_a_real_e_mail_code(api, config):
     assert registered.status_code == 201, describe(registered)
     code = input("\nVerification code from your mailbox: ").strip()
     register_secret(code)
-    verified = api.post("/auth/verify-email", json={"email": email, "code": code})
+    verified = api.post("/auth/verify-email", json={"email": email, "code": code, "password": password})
     assert verified.status_code == 200, describe(verified)
     login = api.post("/auth/login", json={"email": email, "password": password})
     assert login.status_code == 200, describe(login)

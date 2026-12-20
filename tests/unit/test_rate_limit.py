@@ -109,6 +109,22 @@ def test_client_key_uses_the_user_of_a_valid_token(db, make_user, auth_headers):
     assert rate_limit.client_key(scope).startswith("user:")
 
 
+@pytest.mark.parametrize("on_render, expected", [(True, "ip:203.0.113.7"), (False, "ip:1.2.3.4")])
+def test_on_render_the_address_comes_from_the_proxy_header(monkeypatch, on_render, expected):
+    """A client can write any address into X-Forwarded-For, which becomes scope["client"]."""
+    if on_render:
+        monkeypatch.setenv("RENDER", "true")
+    else:
+        monkeypatch.delenv("RENDER", raising=False)
+    scope = {"headers": [(b"cf-connecting-ip", b"203.0.113.7")], "client": ("1.2.3.4", 1)}
+    assert rate_limit.client_key(scope) == expected
+
+
+def test_on_render_without_the_proxy_header_the_connection_address_counts(monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    assert rate_limit.client_key({"headers": [], "client": ("1.2.3.4", 1)}) == "ip:1.2.3.4"
+
+
 @pytest.mark.parametrize("value", [b"Bearer not-a-token", b"Basic abc", b"Bearer "])
 def test_client_key_falls_back_to_the_address(value):
     scope = {"headers": [(b"authorization", value)], "client": ("1.2.3.4", 1)}

@@ -30,14 +30,15 @@ export type ReportBody = {
   status: ApiReportStatus;
   created_at: string;
   reviewed_at: string | null;
-  reporter: { user_id: number; display_name: string | null };
+  /** null after the member deleted their account (FR-25). */
+  reporter: { user_id: number; display_name: string | null } | null;
   reported_member: {
     user_id: number;
     display_name: string | null;
     email: string;
     status: string;
     suspended_until: string | null;
-  };
+  } | null;
   post: {
     id: number;
     category: string;
@@ -80,7 +81,8 @@ export type AdminReport = {
   status: "pending" | "resolved" | "dismissed";
   submitted: string;
   reporter: string;
-  reportedMemberId: string;
+  /** null when the member deleted their account: nobody is left to suspend. */
+  reportedMemberId: string | null;
   reportedMember: string;
   reportedMemberSuspended: boolean;
   /** "Suspended until 18 Dec, 14:00" or "Suspended permanently", while suspended. */
@@ -146,6 +148,10 @@ export type ModerationService = {
 // ---- Mapping ----------------------------------------------------------------
 
 const UNKNOWN_NAME = "İTÜ member";
+const DELETED_NAME = "Deleted account";
+
+const nameOf = (member: { display_name: string | null } | null) =>
+  member ? member.display_name?.trim() || UNKNOWN_NAME : DELETED_NAME;
 
 const reasonToApi: Record<ReportReason, ApiReportReason> = {
   Harassment: "HARASSMENT",
@@ -172,7 +178,7 @@ export function dateTimeLabel(iso: string): string {
 }
 
 export function suspensionLabel(member: ReportBody["reported_member"]): string | null {
-  if (member.status !== "SUSPENDED") return null;
+  if (member?.status !== "SUSPENDED") return null;
   return member.suspended_until ? `Suspended until ${dateTimeLabel(member.suspended_until)}` : "Suspended permanently";
 }
 
@@ -197,7 +203,7 @@ export function toReportBody(report: NewApiReport) {
 }
 
 export function fromReportBody(body: ReportBody, today?: Date): AdminReport {
-  const reportedMember = body.reported_member.display_name?.trim() || UNKNOWN_NAME;
+  const reportedMember = nameOf(body.reported_member);
   return {
     id: String(body.id),
     reason: reasonFromApi[body.reason],
@@ -205,10 +211,10 @@ export function fromReportBody(body: ReportBody, today?: Date): AdminReport {
     // REVIEWING is still open for the administrator.
     status: body.status === "RESOLVED" ? "resolved" : body.status === "DISMISSED" ? "dismissed" : "pending",
     submitted: submittedLabel(body.created_at, today),
-    reporter: body.reporter.display_name?.trim() || UNKNOWN_NAME,
-    reportedMemberId: String(body.reported_member.user_id),
+    reporter: nameOf(body.reporter),
+    reportedMemberId: body.reported_member ? String(body.reported_member.user_id) : null,
     reportedMember,
-    reportedMemberSuspended: body.reported_member.status === "SUSPENDED",
+    reportedMemberSuspended: body.reported_member?.status === "SUSPENDED",
     suspension: suspensionLabel(body.reported_member),
     title: body.post ? `Activity post · ${body.post.venue}` : reportedMember,
     isPostReport: body.post !== null,
@@ -220,8 +226,8 @@ export function fromEvidenceBody(body: ReportDetailBody): ReportEvidence | null 
   const evidence = body.evidence;
   if (!evidence) return null;
   const profile = evidence.reported_member_profile;
-  const reportedName = profile.display_name?.trim() || body.reported_member.display_name?.trim() || UNKNOWN_NAME;
-  const reporterName = body.reporter.display_name?.trim() || UNKNOWN_NAME;
+  const reportedName = profile.display_name?.trim() || nameOf(body.reported_member);
+  const reporterName = nameOf(body.reporter);
   const post = evidence.post;
   return {
     post: post
@@ -236,7 +242,7 @@ export function fromEvidenceBody(body: ReportDetailBody): ReportEvidence | null 
       const byReportedMember = message.sender_id === profile.user_id;
       return {
         id: String(index),
-        from: byReportedMember ? reportedName : message.sender_id === body.reporter.user_id ? reporterName : UNKNOWN_NAME,
+        from: byReportedMember ? reportedName : !body.reporter || message.sender_id === body.reporter.user_id ? reporterName : UNKNOWN_NAME,
         byReportedMember,
         text: message.content,
         sent: message.sent_at ? dateTimeLabel(message.sent_at) : "",

@@ -51,14 +51,17 @@ def test_delete_token(client, db, make_user, auth):
         == 204
     )
     assert db.query(PushToken).count() == 0
-    assert (
-        client.delete("/notifications/device-tokens/tok-1", headers=auth(user)).status_code
-        == 404
-    )
+    missing = client.delete("/notifications/device-tokens/tok-1", headers=auth(user))
+    assert (missing.status_code, missing.json()["detail"]["code"]) == (404, "DEVICE_TOKEN_NOT_FOUND")
+
+
+def test_only_an_administrator_can_send_a_test_notification(client, make_user, auth):
+    response = client.post("/notifications/test", headers=auth(make_user()))
+    assert (response.status_code, response.json()["detail"]["code"]) == (403, "FORBIDDEN")
 
 
 def test_send_test_notification(client, make_user, monkeypatch, auth):
-    user = make_user()
+    user = make_user(role="ADMIN")
     calls = []
     monkeypatch.setattr(fcm, "send_message", lambda t, p: calls.append((t, p)))
     client.post(

@@ -82,9 +82,13 @@ describe("verifyEmail and login", () => {
     const { post, service } = setup();
     post.mockResolvedValue(ok(tokenResponse));
 
-    const session = await service.verifyEmail("zeynep@itu.edu.tr", "123456");
+    const session = await service.verifyEmail("zeynep@itu.edu.tr", "123456", "campus123");
 
-    expect(post).toHaveBeenCalledWith("/auth/verify-email", { email: "zeynep@itu.edu.tr", code: "123456" });
+    expect(post).toHaveBeenCalledWith("/auth/verify-email", {
+      email: "zeynep@itu.edu.tr",
+      code: "123456",
+      password: "campus123",
+    });
     expect(session).toEqual({
       accessToken: "access-1",
       refreshToken: "refresh-1",
@@ -126,7 +130,7 @@ describe("verifyEmail and login", () => {
     const { post, service } = setup();
     post.mockRejectedValue(apiError(400, code));
 
-    expect((await caught(service.verifyEmail("z@itu.edu.tr", "000000"))).code).toBe(code);
+    expect((await caught(service.verifyEmail("z@itu.edu.tr", "000000", "campus123"))).code).toBe(code);
   });
 });
 

@@ -19,7 +19,7 @@ class DeleteAccountRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
-@router.delete("/me", status_code=204, responses={code: {"model": ErrorResponse} for code in (401, 409)})
+@router.delete("/me", status_code=204, responses={401: {"model": ErrorResponse}})
 def delete_my_account(body: DeleteAccountRequest, user: CurrentUser, db: DbSession) -> Response:
     try:
         deletion.delete_account(db, user, body.password)
