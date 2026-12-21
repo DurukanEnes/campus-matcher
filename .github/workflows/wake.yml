@@ -1,0 +1,33 @@
+# WBS-11.3 — Wake-up calls before the end-of-day run
+# Render's free plan puts the backend to sleep after about 15 idle minutes, and a
+# sleeping server misses the 23:59 run (it is made up only at the next start).
+# A call at 23:40 and one at 23:50 Istanbul time keep it awake through 23:59;
+# two calls because GitHub can start scheduled runs a few minutes late.
+# Istanbul is UTC+3 all year, so the times below are in UTC.
+# Run it by hand (Actions > Wake up backend > Run workflow) before a demo.
+
+name: Wake up backend
+
+on:
+  schedule:
+    - cron: "40 20 * * *" # 23:40 Istanbul
+    - cron: "50 20 * * *" # 23:50 Istanbul
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  wake:
+    name: Call /health
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # A sleeping server can take about a minute to start, so each try waits up to
+      # 90 seconds and a failed try is repeated.
+      - name: Call /health
+        env:
+          HEALTH_URL: https://campusmatcher-api-staging.onrender.com/health
+        run: >-
+          curl --fail --silent --show-error
+          --max-time 90 --retry 4 --retry-delay 15 --retry-all-errors
+          "$HEALTH_URL"
