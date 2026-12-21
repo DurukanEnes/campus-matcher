@@ -19,6 +19,8 @@ services:
     buildFilter:
       paths:
         - app/**
+        - alembic/**
+        - alembic.ini
         - requirements.txt
         - Dockerfile
         - .dockerignore
