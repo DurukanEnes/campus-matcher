@@ -4,8 +4,15 @@ services (WBS-2.4 password reset, WBS-8.1 suspension) can call it directly.
 Login lock (WBS-2.4, NFR-15): after 5 failed logins for an address within 15
 minutes, login answers 429 LOGIN_LOCKED until the oldest of those failures is
 15 minutes old, even with the right password. A successful login clears them.
+
+One login per address at a time: the lock is read before the password check
+and a failure is written after it, so logins sent at the same moment would all
+pass the check and try more than 5 passwords. On PostgreSQL a login therefore
+holds a lock on its address until it commits; a second login for the same
+address meanwhile answers 429 RATE_LIMITED at once instead of waiting.
 """
 
+import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -39,14 +46,28 @@ LOGIN_LOCKED = (
     "Too many failed logins. Wait 15 minutes or reset your password.",
 )
 
+LOGIN_IN_PROGRESS = (
+    429,
+    "RATE_LIMITED",  # the code of the request limit, which the app already knows
+    "Too many requests. Wait a moment and try again.",
+)
+
 MAX_FAILED_LOGINS = 5
 LOGIN_LOCK_WINDOW = timedelta(minutes=15)
+# First key of the PostgreSQL advisory locks taken here; no other code takes advisory locks.
+LOGIN_ADVISORY_LOCK = 2411
 
 
 class LoginLocked(AuthError):
     def __init__(self, retry_after: timedelta):
         super().__init__(*LOGIN_LOCKED)
         self.retry_after_seconds = max(1, int(retry_after.total_seconds() + 0.999))
+
+
+class LoginInProgress(AuthError):
+    def __init__(self):
+        super().__init__(*LOGIN_IN_PROGRESS)
+        self.retry_after_seconds = 1
 
 
 @dataclass(frozen=True)
@@ -100,6 +121,24 @@ def _issue(db: Session, auth_session: AuthSession, user: User, now: datetime) ->
     return IssuedTokens(access_token=access_token, refresh_token=refresh_token, user=user)
 
 
+def _address_key(email: str) -> int:
+    """A 32-bit key for the address (the second key of the advisory lock)."""
+    return int.from_bytes(hashlib.sha256(email.encode()).digest()[:4], "big", signed=True)
+
+
+def _claim_address(db: Session, email: str) -> None:
+    """Locks the address until the transaction ends, or raises LoginInProgress if
+    another login holds it. SQLite (tests) has no such lock and runs one at a time."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    claimed = db.scalar(
+        select(func.pg_try_advisory_xact_lock(LOGIN_ADVISORY_LOCK, _address_key(email)))
+    )
+    if not claimed:
+        db.rollback()
+        raise LoginInProgress()
+
+
 def _check_login_lock(db: Session, email: str, now: datetime) -> None:
     recent = db.scalars(
         select(LoginFailure.created_at)
@@ -108,6 +147,7 @@ def _check_login_lock(db: Session, email: str, now: datetime) -> None:
         .limit(MAX_FAILED_LOGINS)
     ).all()
     if len(recent) >= MAX_FAILED_LOGINS:
+        db.rollback()  # ends the transaction, and with it the claim on the address
         raise LoginLocked(_aware(recent[-1]) + LOGIN_LOCK_WINDOW - now)
 
 
@@ -124,6 +164,8 @@ def clear_failed_logins(db: Session, email: str) -> None:
 def login(db: Session, email: str, password: str, now: datetime | None = None) -> IssuedTokens:
     now = _now(now)
     email = normalize_email(email)
+    # Held until the failure is written or cleared (both commit), see the module docstring.
+    _claim_address(db, email)
     _check_login_lock(db, email, now)
     user = db.scalars(select(User).where(func.lower(User.email) == email)).one_or_none()
 
