@@ -96,7 +96,8 @@ def resend_code(body: ResendCodeRequest, db: DbSession) -> Response:
 )
 def login(body: LoginRequest, db: DbSession) -> TokenResponse:
     """FR-03. 401 INVALID_CREDENTIALS, 403 EMAIL_NOT_VERIFIED or ACCOUNT_SUSPENDED,
-    429 LOGIN_LOCKED with Retry-After after 5 failed logins in 15 minutes (NFR-15)."""
+    429 LOGIN_LOCKED with Retry-After after 5 failed logins in 15 minutes (NFR-15);
+    429 RATE_LIMITED with Retry-After while another login for the same address is in progress."""
     try:
         return _token_response(service.login(db, body.email, body.password))
     except service.AuthError as exc:

@@ -10,6 +10,9 @@ The application locks an activity row before it accepts or creates a join reques
 4. the lock is released, and exactly one request wins: one match, one 409.
 
 A run in which the requests were merely sequential could not pass step 3.
+
+The last tests cover the login lock (NFR-15): a login holds an advisory lock on its
+address, so logins sent at the same moment cannot try more than 5 passwords.
 """
 
 import threading
@@ -20,8 +23,9 @@ import pg_support
 import pytest
 from sqlalchemy import text
 
-from app.database.models import ActivityPost, JoinRequest, Match
-from e2e.e2e_support import ALI, MERT, TOMORROW, ZEYNEP, count, rows
+from app.auth import service
+from app.database.models import ActivityPost, JoinRequest, LoginFailure, Match
+from e2e.e2e_support import ALI, MERT, TOMORROW, ZEYNEP, count, error_code, rows
 
 pytestmark = pytest.mark.skipif(
     not pg_support.enabled(), reason="needs PostgreSQL row locks: set TEST_DATABASE_URL (tests/pg_run.ps1)"
@@ -139,3 +143,55 @@ def test_two_overlapping_posts_at_once_make_exactly_one_post(api, db, signup, ve
 
     assert sorted(r.status_code for r in results) == [201, 409], [(r.status_code, r.text) for r in results]
     assert count(db, ActivityPost) == 1
+
+
+@contextmanager
+def held_login_lock(db, email):
+    """Another connection holds the login lock of the address until the block ends."""
+    connection = db.get_bind().connect()
+    transaction = connection.begin()
+    try:
+        connection.execute(
+            text("SELECT pg_advisory_xact_lock(:space, :key)"),
+            {"space": service.LOGIN_ADVISORY_LOCK, "key": service._address_key(email)},
+        )
+        yield
+    finally:
+        transaction.rollback()
+        connection.close()
+
+
+def test_a_login_while_another_is_in_progress_answers_429_at_once_and_counts_nothing(api, db, signup):
+    mert = signup(MERT)
+
+    with held_login_lock(db, mert.email):
+        started = time.monotonic()
+        response = mert.login(password="wrong-pass1")
+        assert time.monotonic() - started < 2, "the login waited for the lock instead of answering"
+    assert response.status_code == 429, response.text
+    assert error_code(response) == "RATE_LIMITED"
+    assert response.headers["Retry-After"] == "1"
+    assert count(db, LoginFailure) == 0
+
+    assert mert.login(password="wrong-pass1").status_code == 401
+    assert count(db, LoginFailure) == 1
+
+
+def test_wrong_passwords_sent_at_once_cannot_try_more_than_the_limit(api, db, signup):
+    """4 failures are already counted, so exactly one more password may be tried: the first
+    login takes the address, the others find it taken (RATE_LIMITED) or locked (LOGIN_LOCKED).
+    Without the lock all ten requests pass the check together and each records a failure."""
+    mert = signup(MERT)
+    for _ in range(service.MAX_FAILED_LOGINS - 1):
+        assert mert.login(password="wrong-pass1").status_code == 401
+
+    threads, results, finished = send_together([lambda: mert.login(password="wrong-pass1")] * 10)
+    for thread in threads:
+        thread.join(timeout=60)
+    assert all(event.is_set() for event in finished)
+
+    answers = sorted((r.status_code, error_code(r)) for r in results)
+    assert answers.count((401, "INVALID_CREDENTIALS")) == 1, answers
+    assert {a for a in answers if a[0] != 401} <= {(429, "RATE_LIMITED"), (429, "LOGIN_LOCKED")}, answers
+    assert count(db, LoginFailure) == service.MAX_FAILED_LOGINS
+    assert error_code(mert.login()) == "LOGIN_LOCKED"
