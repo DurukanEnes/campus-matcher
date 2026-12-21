@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react-native";
 import { Text } from "react-native";
 import {
   registerForPushNotifications,
+  removeTokenAtSignOut,
   type PushRegistrationDeps,
 } from "../../../mobile/src/notifications/registration";
 import { routeForNotification } from "../../../mobile/src/notifications/routing";
@@ -81,6 +82,23 @@ describe("registerForPushNotifications", () => {
     const deps = fakeDeps();
     await expect(registerForPushNotifications(deps)).resolves.toBe("registered");
     expect(deps.calls).toEqual(["channel", "permission", "token", "send fcm-token-1 ANDROID"]);
+  });
+
+  test("hands over the token once the backend has stored it", async () => {
+    const onRegistered = jest.fn();
+    await registerForPushNotifications(fakeDeps({ onRegistered }));
+    expect(onRegistered).toHaveBeenCalledWith("fcm-token-1");
+
+    const refused = jest.fn();
+    await registerForPushNotifications(
+      fakeDeps({
+        onRegistered: refused,
+        sendToken: async () => {
+          throw new Error("500");
+        },
+      }),
+    );
+    expect(refused).not.toHaveBeenCalled();
   });
 
   test("sends IOS as the platform on iOS and skips the Android channel", async () => {
@@ -189,5 +207,43 @@ describe("usePushRegistration", () => {
 
     await screen.rerender(<RegistrationProbe signedIn register={register} />);
     expect(register).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("removeTokenAtSignOut", () => {
+  function taskList() {
+    const tasks = new Set<(accessToken: string) => Promise<void>>();
+    return {
+      add: (task: (accessToken: string) => Promise<void>) => {
+        tasks.add(task);
+        return () => void tasks.delete(task);
+      },
+      signOut: async (accessToken: string) => Promise.all([...tasks].map((task) => task(accessToken))),
+      size: () => tasks.size,
+    };
+  }
+
+  test("removes the token with the ending session at the next sign-out, once", async () => {
+    const tasks = taskList();
+    const removeToken = jest.fn(async () => undefined);
+    removeTokenAtSignOut("fcm-token-1", removeToken, tasks.add);
+
+    await tasks.signOut("access-5");
+    await tasks.signOut("access-6");
+
+    expect(removeToken).toHaveBeenCalledTimes(1);
+    expect(removeToken).toHaveBeenCalledWith("fcm-token-1", "access-5");
+    expect(tasks.size()).toBe(0);
+  });
+
+  test("can be cancelled", async () => {
+    const tasks = taskList();
+    const removeToken = jest.fn(async () => undefined);
+    const cancel = removeTokenAtSignOut("fcm-token-1", removeToken, tasks.add);
+
+    cancel();
+    await tasks.signOut("access-5");
+
+    expect(removeToken).not.toHaveBeenCalled();
   });
 });

@@ -9,7 +9,7 @@ import {
   type PropsWithChildren,
 } from "react";
 import { AppState } from "react-native";
-import { setAccessTokenProvider } from "../api/client";
+import { setAccessTokenProvider, setSessionRenewer } from "../api/client";
 import { createAuthSetup, defaultAuthMode, type AuthMode, type AuthSetup } from "./defaultAuth";
 import { createMemorySessionStore, type SessionStore } from "./sessionStore";
 import { AuthError, type AuthService, type AuthSession } from "./types";
@@ -17,7 +17,10 @@ import { AuthError, type AuthService, type AuthSession } from "./types";
 // Session handling (FR-03, WBS-2.3b):
 // - at launch, a stored refresh token is exchanged for a new session ("restoring");
 // - the access token (15 minutes) is refreshed a minute before it expires;
-// - sign-out ends the session on the server and removes it from the device.
+// - an API call refused for its access token refreshes the session at once; a session the
+//   server has ended (revoked, suspended account) signs the member out (see api/client.ts);
+// - sign-out removes the device's push token, ends the session on the server, and removes it
+//   from the device.
 
 /** The access token is refreshed this long before it expires. */
 export const REFRESH_MARGIN_MS = 60 * 1000;
@@ -39,6 +42,19 @@ type AuthContextValue = {
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+/** Work done at sign-out with the access token that is ending (e.g. removing the push token). */
+export type SignOutTask = (accessToken: string) => Promise<void>;
+
+const signOutTasks = new Set<SignOutTask>();
+
+/** Runs the task at every sign-out until the returned function is called. */
+export function addSignOutTask(task: SignOutTask): () => void {
+  signOutTasks.add(task);
+  return () => {
+    signOutTasks.delete(task);
+  };
+}
 
 /** The session can no longer be used: the member has to log in again. */
 function sessionHasEnded(error: unknown): boolean {
@@ -89,7 +105,10 @@ export function AuthProvider({ service, store, mode, children }: AuthProviderPro
 
   const signOut = useCallback(async () => {
     const current = sessionRef.current;
+    const tasks = [...signOutTasks];
     await endLocally();
+    // Before the logout: the tasks still need the session. A failed task does not stop the sign-out.
+    if (current) await Promise.allSettled(tasks.map((task) => task(current.accessToken)));
     if (current?.refreshToken) await setup.service.logout(current.refreshToken);
   }, [endLocally, setup]);
 
@@ -126,6 +145,20 @@ export function AuthProvider({ service, store, mode, children }: AuthProviderPro
       setAccessTokenProvider(null);
     };
   }, []);
+
+  // A refused access token: refresh now. A session the server has ended signs the member out.
+  useEffect(() => {
+    setSessionRenewer(async (refused) => {
+      const current = sessionRef.current;
+      if (!current) return undefined;
+      // Another call has already refreshed it.
+      if (current.accessToken !== refused) return current.accessToken;
+      await refreshNow();
+      const next = sessionRef.current;
+      return next && next.accessToken !== refused ? next.accessToken : undefined;
+    });
+    return () => setSessionRenewer(null);
+  }, [refreshNow]);
 
   // Launch: restore the stored session once (FR-03).
   const restoreStarted = useRef(false);

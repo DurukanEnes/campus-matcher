@@ -3,7 +3,7 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.auth.service import ACTIVE, AuthError
+from app.auth.service import AuthError, counts_as_active
 from app.database.models import Block, Category, User, UserProfile
 from app.profiles.schemas import (
     ActivityPreferences,
@@ -53,13 +53,13 @@ def profile_view(user: User) -> PublicProfileOut:
 
 
 def public_profile(db: Session, viewer: User, user_id: int) -> MemberProfileOut:
-    """Another member's profile. Pending and suspended accounts are not shown,
-    and a member who blocked the viewer looks like an unknown member (the block
-    is not revealed, FR-20). The blocker still sees the profile, to unblock."""
+    """Another member's profile. Pending and suspended accounts are not shown (a
+    suspension whose time is over no longer counts), and a member who blocked the viewer
+    looks like an unknown member (the block is not revealed, FR-20). The blocker still
+    sees the profile, to unblock."""
     user = db.get(User, user_id)
     if (
-        user is None
-        or user.status != ACTIVE
+        not counts_as_active(user)
         or db.get(Block, (user_id, viewer.id)) is not None
     ):
         raise AuthError(*PROFILE_NOT_FOUND)

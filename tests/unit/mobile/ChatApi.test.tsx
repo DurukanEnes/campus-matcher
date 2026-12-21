@@ -315,6 +315,63 @@ describe("chat connection", () => {
     expect(view().messages).toEqual([]);
   });
 
+  test("becomes read-only at once when the server says so (a cancel or a decline)", async () => {
+    const fake = fakeChatService([message(1, PARTNER, "Hi!")]);
+    const { chat, view } = await connected(fake);
+    chat.send("Still on?");
+
+    fake.latest().push({ type: "chat_read_only" });
+
+    expect(view().status).toBe("live");
+    expect(view().canWrite).toBe(false);
+    expect(view().messages.map((item) => item.text)).toEqual(["Hi!"]);
+    expect(chat.send("Hello")).toBe("You can’t send messages in this chat anymore.");
+  });
+
+  test("a refused token renews the session before the next try", async () => {
+    const fake = fakeChatService();
+    let release: (token: string | undefined) => void = () => undefined;
+    fake.service.renewSession = jest.fn(() => new Promise<string | undefined>((resolve) => (release = resolve)));
+    const { timers, view } = await connected(fake);
+
+    fake.latest().drop(4401);
+    expect(fake.service.renewSession).toHaveBeenCalledWith("access-token");
+    expect(view().status).toBe("reconnecting");
+    expect(timers.pending).toHaveLength(0); // waits for the new token
+
+    fake.service.accessToken.mockReturnValue("access-token-2");
+    release("access-token-2");
+    await flush();
+    timers.runNext();
+    fake.latest().open();
+    expect(fake.latest().sent[0]).toEqual({ type: "auth", token: "access-token-2" });
+  });
+
+  test("a lost connection reconnects without renewing the session", async () => {
+    const fake = fakeChatService();
+    fake.service.renewSession = jest.fn(async () => "new");
+    const { timers } = await connected(fake);
+
+    fake.latest().drop(1006);
+
+    expect(fake.service.renewSession).not.toHaveBeenCalled();
+    expect(timers.pending).toHaveLength(1);
+  });
+
+  test("leaving the screen while the session is renewed does not reconnect", async () => {
+    const fake = fakeChatService();
+    let release: (token: string | undefined) => void = () => undefined;
+    fake.service.renewSession = jest.fn(() => new Promise<string | undefined>((resolve) => (release = resolve)));
+    const { chat, timers } = await connected(fake);
+
+    fake.latest().drop(4401);
+    chat.stop();
+    release(undefined);
+    await flush();
+
+    expect(timers.pending).toHaveLength(0);
+  });
+
   test("a chat that no longer exists ends before connecting", async () => {
     const fake = fakeChatService();
     fake.service.getStatus.mockRejectedValueOnce(toChatError(notFound()));
@@ -457,6 +514,20 @@ describe("chat screen with the API", () => {
     expect(screen.getByLabelText("You: Second floor")).toBeTruthy();
     expect(screen.getByText("Sending…")).toBeTruthy();
     expect(screen.getByLabelText("Chat message").props.value).toBe("");
+  });
+
+  test("a chat made read-only while open reads the request again to say why", async () => {
+    const fake = fakeChatService([message(1, ME, "Hi! Can I join?")]);
+    const sent = [sentRequest("ACCEPTED")];
+    await openChat(fake, sent);
+    expect(screen.getByLabelText("Chat message")).toBeTruthy();
+
+    sent[0] = { ...sent[0], status: "CANCELLED" };
+    await act(async () => fake.latest().push({ type: "chat_read_only" }));
+    await flush();
+
+    expect(screen.getByText("This match was cancelled. The chat is read-only.")).toBeTruthy();
+    expect(screen.queryByLabelText("Chat message")).toBeNull();
   });
 
   test("the chat id of a notification is used before the requests are loaded", async () => {

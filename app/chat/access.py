@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth.service import counts_as_active
 from app.database.models import ActivityPost, Chat, JoinRequest, User
 from app.moderation.service import is_blocked_between
 
@@ -44,18 +45,6 @@ def get_chat_participants(db: Session, chat_id: int) -> tuple[int, int] | None:
     return None if row is None else (row[0], row[1])
 
 
-def _is_active(user: User | None, now: datetime) -> bool:
-    """ACTIVE, or SUSPENDED with an end time that has passed (like auth.service)."""
-    if user is None:
-        return False
-    if user.status == "ACTIVE":
-        return True
-    ends = user.suspended_until
-    if user.status == "SUSPENDED" and ends is not None:
-        return (ends if ends.tzinfo else ends.replace(tzinfo=UTC)) <= now
-    return False
-
-
 def resolve_chat_access(db: Session, chat_id: int, user_id: int) -> ChatAccess | None:
     """None when the chat does not exist; otherwise what the user may do in it."""
     row = db.execute(
@@ -73,7 +62,7 @@ def resolve_chat_access(db: Session, chat_id: int, user_id: int) -> ChatAccess |
     if user_id not in (owner_id, requester_id):
         return ChatAccess(can_read=False, can_write=False, reason_code="NOT_A_PARTICIPANT")
     now = datetime.now(UTC)
-    if not _is_active(db.get(User, user_id), now):
+    if not counts_as_active(db.get(User, user_id), now):
         return ChatAccess(can_read=False, can_write=False, reason_code="ACCOUNT_NOT_ACTIVE")
     partner_id = requester_id if user_id == owner_id else owner_id
     if is_blocked_between(db, user_id, partner_id):
@@ -81,6 +70,6 @@ def resolve_chat_access(db: Session, chat_id: int, user_id: int) -> ChatAccess |
     if not ((request.status == "PENDING" and post.status == "OPEN") or
             (request.status == "ACCEPTED" and post.status == "MATCHED")):
         return ChatAccess(can_read=True, can_write=False, reason_code="MATCH_NOT_ACTIVE")
-    if not _is_active(db.get(User, partner_id), now):
+    if not counts_as_active(db.get(User, partner_id), now):
         return ChatAccess(can_read=True, can_write=False, reason_code="PARTNER_NOT_ACTIVE")
     return ChatAccess(can_read=True, can_write=True)

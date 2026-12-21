@@ -1,5 +1,5 @@
 import { isAxiosError, type AxiosInstance } from "axios";
-import { apiClient, currentAccessToken } from "../api/client";
+import { apiClient, currentAccessToken, renewSession } from "../api/client";
 import { MAX_MESSAGE_LENGTH, validateMessage } from "./chatRules";
 
 // WBS-6.2b: the chat screen connected to the chat service of WBS-6.1.
@@ -10,6 +10,8 @@ import { MAX_MESSAGE_LENGTH, validateMessage } from "./chatRules";
 //   client_message_id, content} frames. The server acks each message and pushes the
 //   partner's messages. A message is kept until its ack and resent with the same
 //   client_message_id after a reconnect; the server stores it only once.
+// - When a cancel, a decline, a block, or a deletion changes the chat, the server tells the open
+//   sockets at once: {type: "chat_read_only"}, or it closes them (CLOSE_CHAT_NOT_FOUND, CLOSE_FORBIDDEN).
 
 // ---- API bodies -------------------------------------------------------------
 
@@ -31,6 +33,7 @@ type ServerFrame =
   | { type: "ack"; duplicate: boolean; message: MessageBody }
   | { type: "message"; message: MessageBody }
   | { type: "activity_ended" }
+  | { type: "chat_read_only" }
   | { type: "error"; code: string; message: string };
 
 /** WebSocket close codes of app/chat/schemas.py. */
@@ -100,6 +103,8 @@ export type ChatService = {
   openSocket(chatId: number): ChatSocket;
   /** The access token for the socket's first frame. */
   accessToken(): string | undefined;
+  /** After the socket refused `refusedToken`: a new token, or undefined when the session ended. */
+  renewSession?(refusedToken: string): Promise<string | undefined>;
 };
 
 /** The largest page the history endpoint allows. */
@@ -131,6 +136,7 @@ export function createChatService(client: Pick<AxiosInstance, "get"> = apiClient
       return new WebSocket(chatSocketUrl(apiClient.defaults.baseURL ?? "", chatId)) as unknown as ChatSocket;
     },
     accessToken: currentAccessToken,
+    renewSession,
   };
 }
 
@@ -196,6 +202,8 @@ export class ChatConnection {
   private cancelRetry: (() => void) | null = null;
   private attempt = 0;
   private stopped = false;
+  /** The token sent in the open socket's first frame. */
+  private sentToken: string | undefined;
 
   constructor(options: {
     chatId: number;
@@ -279,7 +287,8 @@ export class ChatConnection {
     this.socket = socket;
     socket.onopen = () => {
       if (this.socket !== socket) return;
-      socket.send(JSON.stringify({ type: "auth", token: this.service.accessToken() ?? "" }));
+      this.sentToken = this.service.accessToken();
+      socket.send(JSON.stringify({ type: "auth", token: this.sentToken ?? "" }));
     };
     socket.onmessage = (event) => {
       if (this.socket === socket) this.receive(event.data);
@@ -315,12 +324,11 @@ export class ChatConnection {
       case "activity_ended":
         this.finish("ended");
         return;
+      case "chat_read_only":
+        this.readOnly();
+        return;
       case "error":
-        if (frame.code === "CHAT_READ_ONLY") {
-          this.canWrite = false;
-          this.pending = [];
-          this.emit();
-        }
+        if (frame.code === "CHAT_READ_ONLY") this.readOnly();
         return;
     }
   }
@@ -330,15 +338,36 @@ export class ChatConnection {
     if (this.stopped || this.isFinal()) return;
     if (code === CLOSE_ACTIVITY_ENDED || code === CLOSE_CHAT_NOT_FOUND) return this.finish("ended");
     if (code === CLOSE_FORBIDDEN) return this.finish("unavailable");
-    // A lost connection, or an access token that expired (CLOSE_UNAUTHENTICATED): the next
-    // try sends the token the session has refreshed in the meantime.
+    // A lost connection, or a refused access token (CLOSE_UNAUTHENTICATED): the session is
+    // refreshed first, and the next try sends the new token. A session the server has ended
+    // signs the member out, which closes this screen.
+    this.update({ status: "reconnecting" });
+    const refused = code === CLOSE_UNAUTHENTICATED ? this.sentToken : undefined;
+    if (refused && this.service.renewSession) {
+      this.service
+        .renewSession(refused)
+        .catch(() => undefined)
+        .then(() => this.scheduleReconnect());
+      return;
+    }
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect(): void {
+    if (this.stopped || this.isFinal() || this.socket || this.cancelRetry) return;
     const delay = this.delays[Math.min(this.attempt, this.delays.length - 1)];
     this.attempt += 1;
-    this.update({ status: "reconnecting" });
     this.cancelRetry = this.schedule(() => {
       this.cancelRetry = null;
       if (!this.stopped) this.connect("reconnecting");
     }, delay);
+  }
+
+  /** The chat became read-only: messages that wait for an ack can no longer be sent. */
+  private readOnly(): void {
+    this.canWrite = false;
+    this.pending = [];
+    this.emit();
   }
 
   private finish(status: "ended" | "unavailable"): void {

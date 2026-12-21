@@ -20,7 +20,13 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.auth import config, passwords, tokens
-from app.database.models import AuthSession, EmailVerification, LoginFailure, User
+from app.database.models import (
+    AuthSession,
+    EmailVerification,
+    LoginFailure,
+    PushToken,
+    User,
+)
 
 ACTIVE = "ACTIVE"
 PENDING = "PENDING"
@@ -102,6 +108,17 @@ def lift_expired_suspension(user: User, now: datetime | None = None) -> bool:
         user.suspended_until = None
         return True
     return False
+
+
+def counts_as_active(user: User | None, now: datetime | None = None) -> bool:
+    """ACTIVE, or SUSPENDED with an end time that has passed: the suspension is over even
+    before the member logs in again and lift_expired_suspension writes it. Changes nothing."""
+    if user is None:
+        return False
+    if user.status == ACTIVE:
+        return True
+    ends = user.suspended_until
+    return user.status == SUSPENDED and ends is not None and _aware(ends) <= _now(now)
 
 
 def _check_status(user: User, now: datetime | None = None) -> None:
@@ -258,24 +275,31 @@ def delete_old_security_records(db: Session, now: datetime | None = None) -> int
 
 def revoke_all_sessions(db: Session, user_id: int, now: datetime | None = None) -> int:
     """Signs the user out on every device (password reset FR-24, suspension FR-23).
+    The devices' push tokens go too, so a signed-out device gets no more notifications
+    of the account; the app registers its token again at the next sign-in.
     Commits; returns the number of sessions ended."""
     result = db.execute(
         update(AuthSession)
         .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
         .values(revoked_at=_now(now))
     )
+    db.execute(delete(PushToken).where(PushToken.user_id == user_id))
     db.commit()
     return result.rowcount
 
 
-def is_session_active(db: Session, session_id: int, user_id: int) -> bool:
+def is_session_active(
+    db: Session, session_id: int, user_id: int, now: datetime | None = None
+) -> bool:
     """For long-lived connections, which outlive the check of their access token.
+    A revoked session and one past its end (REFRESH_TOKEN_TTL) have ended.
     Reads the database on every call, not the objects already loaded."""
     found = db.scalar(
         select(AuthSession.id).where(
             AuthSession.id == session_id,
             AuthSession.user_id == user_id,
             AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > _now(now),
         )
     )
     return found is not None
