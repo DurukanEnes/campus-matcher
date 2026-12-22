@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.activities import matches
 from app.auth.passwords import verify_password
 from app.auth.service import AuthError
+from app.chat.live import chat_ids_of_member, push_chat_changes
 from app.database.models import (
     ActivityPost,
     EmailVerification,
@@ -35,6 +36,7 @@ def delete_account(db: Session, member: User, password: str) -> None:
         .where(or_(ActivityPost.owner_id == user.id, JoinRequest.requester_id == user.id))
         .order_by(ActivityPost.id)
     ).all()
+    chat_ids = chat_ids_of_member(db, user.id)
     notices = []
     for post_id in post_ids:
         post = db.scalar(select(ActivityPost).where(ActivityPost.id == post_id).with_for_update())
@@ -44,5 +46,6 @@ def delete_account(db: Session, member: User, password: str) -> None:
     db.execute(delete(EmailVerification).where(EmailVerification.email == user.email))
     db.delete(user)
     db.commit()
+    push_chat_changes(db, chat_ids)
     for recipient, data in notices:
         matches.notify_cancelled(db, recipient, data)

@@ -3,6 +3,8 @@
 Done criterion: CRUD and validation tests pass.
 """
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from app.database.models import Category, User, UserProfile
@@ -239,6 +241,17 @@ def test_unverified_or_suspended_members_are_not_shown(client, make_user, member
     response = client.get(f"/users/{other.id}/profile", headers=headers)
     assert response.status_code == 404
     assert error_code(response) == "PROFILE_NOT_FOUND"
+
+
+def test_a_member_whose_suspension_is_over_is_shown_before_they_log_in_again(
+    client, db, make_user, member
+):
+    _, headers = member
+    other = make_user("other@itu.edu.tr", status="SUSPENDED")
+    other.suspended_until = datetime.now(UTC) - timedelta(minutes=1)
+    db.commit()
+
+    assert client.get(f"/users/{other.id}/profile", headers=headers).status_code == 200
 
 
 def test_unknown_member_is_not_found(client, member):

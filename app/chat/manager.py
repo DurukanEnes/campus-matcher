@@ -13,12 +13,18 @@ from collections.abc import Awaitable, Callable, Iterable
 
 from fastapi import WebSocket
 
-from app.chat.schemas import CLOSE_ACTIVITY_ENDED, activity_ended_frame
+from app.chat.schemas import (
+    CLOSE_ACTIVITY_ENDED,
+    activity_ended_frame,
+    chat_read_only_frame,
+)
 
 logger = logging.getLogger(__name__)
 
 # (session_id, user_id) -> None to go on, or the code to close the connection with.
 SessionCheck = Callable[[int, int], Awaitable[int | None]]
+# (chat id, connection, close code): None tells the connection that the chat is read-only.
+AccessChange = tuple[int, WebSocket, int | None]
 
 
 class ConnectionManager:
@@ -37,6 +43,13 @@ class ConnectionManager:
         room.pop(websocket, None)
         if not room:
             del self._rooms[chat_id]
+
+    def has_room(self, chat_id: int) -> bool:
+        return chat_id in self._rooms
+
+    def members(self, chat_id: int) -> list[tuple[WebSocket, int]]:
+        """(connection, user id) of the chat's open connections."""
+        return [(ws, user_id) for ws, (user_id, _) in list(self._rooms.get(chat_id, {}).items())]
 
     def is_online(self, chat_id: int, user_id: int) -> bool:
         return any(uid == user_id for uid, _ in self._rooms.get(chat_id, {}).values())
@@ -81,6 +94,27 @@ class ConnectionManager:
                     await websocket.close(code=CLOSE_ACTIVITY_ENDED)
                 except Exception:  # noqa: BLE001 - the client may already be gone
                     logger.info("Chat connection of chat %s was already closed", chat_id)
+
+    async def apply_access_changes(self, changes: Iterable[AccessChange]) -> None:
+        for chat_id, websocket, close_code in changes:
+            if close_code is not None:
+                await self.close(chat_id, websocket, close_code)
+                continue
+            try:
+                await websocket.send_json(chat_read_only_frame())
+            except Exception:  # noqa: BLE001 - any send failure means a dead connection
+                logger.info("Dropping a broken chat connection of chat %s", chat_id)
+                self.disconnect(chat_id, websocket)
+
+    def apply_access_changes_threadsafe(self, changes: list[AccessChange]) -> None:
+        """For request handlers, which run in worker threads."""
+        loop = self._loop
+        if not changes or loop is None or loop.is_closed():
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self.apply_access_changes(changes), loop)
+        except Exception:
+            logger.exception("Could not tell the open chats about an access change")
 
     def notify_activity_ended_threadsafe(self, chat_ids: Iterable[int]) -> None:
         """For the end-of-day job, which runs in a worker thread."""

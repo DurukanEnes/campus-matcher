@@ -13,6 +13,7 @@ from app.activities import matches
 from app.activities.service import ISTANBUL
 from app.auth.dependencies import CurrentUser, auth_exception
 from app.auth.schemas import ErrorResponse
+from app.chat.live import chat_ids_of_requests, push_chat_changes
 from app.database.dependencies import DbSession
 from app.database.models import (
     ActivityPost,
@@ -355,8 +356,10 @@ def withdraw_request(request_id: int, current_user: CurrentUser, db: DbSession) 
         raise _error(404, "REQUEST_NOT_FOUND", "Request not found.")
     if request.status != "PENDING":
         raise _error(409, "REQUEST_NOT_PENDING", "Only pending requests can be withdrawn.")
+    chat_ids = chat_ids_of_requests(db, [request.id])
     db.delete(request)
     db.commit()
+    push_chat_changes(db, chat_ids)
     return Response(status_code=204)
 
 
@@ -374,6 +377,8 @@ def cancel_match(match_id: int, current_user: CurrentUser, db: DbSession) -> Res
     except matches.MatchError as exc:
         raise _error(exc.status_code, exc.code, exc.message) from exc
     db.commit()
+    if "chat_id" in data:
+        push_chat_changes(db, [int(data["chat_id"])])
     matches.notify_cancelled(db, recipient, data)
     return Response(status_code=204)
 
@@ -468,6 +473,7 @@ def accept_join_request(
         pending_request.responded_at = now
         notifications.append((pending_request.requester_id, pending_request.id, outcome))
 
+    declined_ids = [item.id for item in pending_requests if item.id != request.id]
     activity.status = "MATCHED"
     match = Match(activity_id=activity.id, join_request_id=request.id)
     db.add(match)
@@ -483,6 +489,8 @@ def accept_join_request(
             "MATCH_CREATION_CONFLICT",
             "The activity was matched by another request.",
         ) from exc
+    # The other requests were declined: their chats became read-only.
+    push_chat_changes(db, chat_ids_of_requests(db, declined_ids))
 
     for requester_id, pending_request_id, outcome in notifications:
         notified_chat_id = db.scalar(select(Chat.id).where(Chat.join_request_id == pending_request_id))
@@ -530,6 +538,8 @@ def reject_join_request(
     db.commit()
 
     chat_id = db.scalar(select(Chat.id).where(Chat.join_request_id == request.id))
+    if chat_id is not None:
+        push_chat_changes(db, [chat_id])
     _notify_safely(
         db,
         request.requester_id,

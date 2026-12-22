@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react-native";
 import { Text } from "react-native";
-import { AuthProvider, useAuth } from "../../../mobile/src/auth/AuthContext";
+import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
+import { addSignOutTask, AuthProvider, useAuth } from "../../../mobile/src/auth/AuthContext";
 import { createMemorySessionStore, type SessionStore, type StoredSession } from "../../../mobile/src/auth/sessionStore";
 import { AuthError, type AuthService, type AuthSession } from "../../../mobile/src/auth/types";
 import { apiClient } from "../../../mobile/src/api/client";
@@ -173,5 +174,77 @@ describe("API requests carry the access token", () => {
     await act(async () => latest.signOut());
     await apiClient.get("/auth/me", { adapter });
     expect(adapter.mock.calls[1][0].headers.Authorization).toBeUndefined();
+  });
+});
+
+describe("an access token the server refuses", () => {
+  function refusingServer(code: string, refusedToken: string) {
+    return jest.fn(async (config: InternalAxiosRequestConfig) => {
+      if (config.headers.Authorization === `Bearer ${refusedToken}`) {
+        const response = { data: { detail: { code, message: "" } }, status: 401, statusText: "", headers: {}, config };
+        throw new AxiosError("401", "ERR_BAD_REQUEST", config, undefined, response as AxiosResponse);
+      }
+      return { data: {}, status: 200, statusText: "OK", headers: {}, config };
+    });
+  }
+
+  test("is refreshed at once and the request goes through", async () => {
+    const service = fakeService();
+    await renderAuth(service, createMemorySessionStore());
+    await act(async () => latest.signIn(sessionWith(5)));
+    const adapter = refusingServer("TOKEN_EXPIRED", "access-5");
+
+    await act(async () => {
+      await apiClient.get("/activities", { adapter });
+    });
+
+    expect(service.refresh).toHaveBeenCalledWith("refresh-5");
+    expect(adapter.mock.calls[1][0].headers.Authorization).toBe("Bearer access-2");
+    expect(screen.getByText("Signed in with access-2")).toBeTruthy();
+  });
+
+  test("a session the server has ended signs the member out", async () => {
+    const service = fakeService({ refresh: jest.fn(async () => Promise.reject(new AuthError("SESSION_EXPIRED"))) });
+    await renderAuth(service, createMemorySessionStore());
+    await act(async () => latest.signIn(sessionWith(5)));
+
+    await act(async () => {
+      await expect(apiClient.get("/activities", { adapter: refusingServer("SESSION_REVOKED", "access-5") })).rejects.toBeInstanceOf(
+        AxiosError,
+      );
+    });
+
+    expect(screen.getByText("Signed out")).toBeTruthy();
+  });
+
+  test("several refused calls refresh once", async () => {
+    const service = fakeService();
+    await renderAuth(service, createMemorySessionStore());
+    await act(async () => latest.signIn(sessionWith(5)));
+    const adapter = refusingServer("TOKEN_EXPIRED", "access-5");
+
+    await act(async () => {
+      await Promise.all([apiClient.get("/a", { adapter }), apiClient.get("/b", { adapter })]);
+    });
+
+    expect(service.refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("sign-out tasks", () => {
+  test("run with the ending access token before the logout, and a failing one does not stop it", async () => {
+    const order: string[] = [];
+    const service = fakeService({ logout: jest.fn(async () => void order.push("logout")) });
+    await renderAuth(service, createMemorySessionStore());
+    await act(async () => latest.signIn(sessionWith(5)));
+    const removeA = addSignOutTask(async (token) => void order.push(`task ${token}`));
+    const removeB = addSignOutTask(async () => Promise.reject(new Error("offline")));
+
+    await act(async () => latest.signOut());
+
+    expect(order).toEqual(["task access-5", "logout"]);
+    expect(screen.getByText("Signed out")).toBeTruthy();
+    removeA();
+    removeB();
   });
 });

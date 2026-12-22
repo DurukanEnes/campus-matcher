@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.activities import matches
 from app.auth import service as auth_service
 from app.auth.service import ACTIVE, SUSPENDED, AuthError
+from app.chat.live import chat_ids_of_member, chat_ids_of_requests, push_chat_changes
 from app.database.models import (
     ActivityPost,
     Block,
@@ -146,7 +147,9 @@ def block(db: Session, blocker: User, blocked_id: int, now: datetime | None = No
 
     db.add(Block(blocker_id=blocker.id, blocked_id=blocked_id, created_at=now))
     notices = []
-    for request, post in db.execute(_requests_between(blocker.id, blocked_id)).all():
+    between = db.execute(_requests_between(blocker.id, blocked_id)).all()
+    chat_ids_between = chat_ids_of_requests(db, [request.id for request, _ in between])
+    for request, post in between:
         chat_ids = select(Chat.id).where(Chat.join_request_id == request.id)
         db.execute(delete(Message).where(Message.chat_id.in_(chat_ids)))
         db.execute(delete(Chat).where(Chat.join_request_id == request.id))
@@ -169,6 +172,7 @@ def block(db: Session, blocker: User, blocked_id: int, now: datetime | None = No
     except IntegrityError:  # the same block was sent twice at once
         db.rollback()
         return False
+    push_chat_changes(db, chat_ids_between)
 
     for request, post, outcome in notices:
         body = "Your request was declined." if outcome == "REJECTED" else "Your match was cancelled."
@@ -469,6 +473,7 @@ def suspend_user(
     if user.role == "ADMIN":
         raise AuthError(*CANNOT_SUSPEND_ADMIN)
     length = SUSPENSION_LENGTH[duration]
+    chat_ids = chat_ids_of_member(db, user.id)
     user.status = SUSPENDED
     user.suspended_until = now + length if length else None
     activity_ids = db.scalars(
@@ -490,6 +495,7 @@ def suspend_user(
     db.flush()
     db.execute(delete(ActivityPost).where(ActivityPost.owner_id == user.id, ActivityPost.status == "OPEN"))
     auth_service.revoke_all_sessions(db, user.id, now)  # commits
+    push_chat_changes(db, chat_ids)
     for recipient, data in notices:
         matches.notify_cancelled(db, recipient, data)
     return _suspension_out(user)

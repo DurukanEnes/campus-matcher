@@ -17,6 +17,11 @@ Connection flow:
        GET /chats/{chat_id}/messages?after_id=<last seen id>.
     7. When the activity is deleted at 23:59 the server sends {"type": "activity_ended"}
        and closes the socket with CLOSE_ACTIVITY_ENDED.
+    8. When something outside the chat changes it (a cancelled match, a declined or
+       withdrawn request, a deleted post or account, a block, a suspension), the server
+       tells the open sockets at once (app/chat/live.py): {"type": "chat_read_only"} when
+       the member can still read it, a close with CLOSE_FORBIDDEN when they can no longer
+       read it, and a close with CLOSE_CHAT_NOT_FOUND when the chat is gone.
 
 Before connecting, GET /chats/{chat_id} tells whether the member can write.
 
@@ -111,6 +116,10 @@ def ack_frame(message: MessageOut, duplicate: bool) -> dict:
 
 def message_frame(message: MessageOut) -> dict:
     return {"type": "message", "message": message.model_dump(mode="json")}
+
+
+def chat_read_only_frame() -> dict:
+    return {"type": "chat_read_only"}
 
 
 def activity_ended_frame() -> dict:

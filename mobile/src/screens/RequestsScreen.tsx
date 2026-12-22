@@ -63,8 +63,12 @@ export default function RequestsScreen() {
     }
     setBusyId(requestId);
     setActionError(null);
-    setActionError(await api.respond(requestId, accept));
+    const chatId = api.incoming.requests.find((item) => item.id === requestId)?.chatId;
+    const error = await api.respond(requestId, accept);
+    setActionError(error);
     setBusyId(null);
+    // As in demo mode, accepting opens the chat with the new match.
+    if (accept && !error) navigation.navigate("Chat", chatId ? { requestId, chatId } : { requestId });
   };
   /** Runs a request action with the API; its error is shown above the list. */
   const run = async (requestId: string, action: () => Promise<string | null>) => {
@@ -194,7 +198,6 @@ export default function RequestsScreen() {
             ) : request.status === "cancelled" ? (
               <Text style={styles.waiting}>This match was cancelled.</Text>
             ) : request.status === "accepted" && api ? (
-              // The activity chat is connected in WBS-6.2b.
               <>
                 <Text style={styles.waiting}>You’re matched for this plan.</Text>
                 {api.canCancelMatch(request) ? (
@@ -208,6 +211,15 @@ export default function RequestsScreen() {
               </>
             ) : request.status === "accepted" ? (
               <Button label="Open activity chat" variant="secondary" onPress={() => navigation.navigate("Chat", { requestId: request.id })} />
+            ) : null}
+            {/* With the API every request with a chat opens it (WBS-6.2b): pending and matched chats can be
+                written; a declined or cancelled one keeps its history, read-only. */}
+            {api && request.chatId ? (
+              <Button
+                label="Open activity chat"
+                variant="secondary"
+                onPress={() => navigation.navigate("Chat", { requestId: request.id, chatId: request.chatId })}
+              />
             ) : null}
           </Card>
         );

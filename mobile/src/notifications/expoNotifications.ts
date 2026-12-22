@@ -5,8 +5,9 @@ import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { apiClient } from "../api/client";
+import { addSignOutTask } from "../auth/AuthContext";
 import type { NotificationSource } from "./hooks";
-import type { PushRegistrationDeps } from "./registration";
+import { removeTokenAtSignOut, type PushRegistrationDeps } from "./registration";
 
 /** Shows notifications that arrive while the app is open. Called once at startup. */
 export function showNotificationsInForeground() {
@@ -17,6 +18,19 @@ export function showNotificationsInForeground() {
       shouldPlaySound: true,
       shouldSetBadge: false,
     }),
+  });
+}
+
+let cancelRemoval: (() => void) | undefined;
+
+/** The logout waits for the removal, so a sleeping server must not hold the sign-out for a minute. */
+export const REMOVE_TOKEN_TIMEOUT_MS = 10000;
+
+/** The ending session's token is sent explicitly: the app has already forgotten the session. */
+async function removeToken(token: string, accessToken: string): Promise<void> {
+  await apiClient.delete(`/notifications/device-tokens/${encodeURIComponent(token)}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    timeout: REMOVE_TOKEN_TIMEOUT_MS,
   });
 }
 
@@ -37,6 +51,10 @@ export const expoPushDeps: PushRegistrationDeps = {
   getDeviceToken: async () => String((await Notifications.getDevicePushTokenAsync()).data),
   sendToken: async (token, platform) => {
     await apiClient.post("/notifications/device-tokens", { token, platform });
+  },
+  onRegistered: (token) => {
+    cancelRemoval?.();
+    cancelRemoval = removeTokenAtSignOut(token, removeToken, addSignOutTask);
   },
 };
 

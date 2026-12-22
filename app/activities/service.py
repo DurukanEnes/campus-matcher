@@ -228,10 +228,12 @@ def update_post(db: Session, owner: User, post_id: int, data: ActivityUpdate) ->
 def delete_post(db: Session, owner: User, post_id: int) -> None:
     """Delete the post and its data, notifying a matched member first."""
     from app.activities import matches
+    from app.chat.live import chat_ids_of_post, push_chat_changes
 
     post = db.scalar(select(ActivityPost).where(ActivityPost.id == post_id).with_for_update())
     if post is None or post.owner_id != owner.id:
         raise ActivityError(*NOT_FOUND)
+    chat_ids = chat_ids_of_post(db, post.id)
     notice = None
     match = db.scalar(select(Match).where(Match.activity_id == post.id).with_for_update())
     if match is not None:
@@ -242,5 +244,6 @@ def delete_post(db: Session, owner: User, post_id: int) -> None:
         db.flush()
     db.delete(post)
     db.commit()
+    push_chat_changes(db, chat_ids)
     if notice is not None:
         matches.notify_cancelled(db, *notice)

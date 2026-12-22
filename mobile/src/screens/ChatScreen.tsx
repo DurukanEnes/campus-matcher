@@ -82,6 +82,17 @@ function ApiChat({ chatApi, joinApi }: { chatApi: ChatApi; joinApi: JoinActivity
   const chatId = params.chatId ?? request?.chatId;
   const { view, connection } = useChatConnection(chatApi, chatId);
 
+  // The chat became read-only while open (a cancel or a decline): read the request again,
+  // so the notice says why.
+  const couldWrite = useRef(false);
+  useEffect(() => {
+    if (couldWrite.current && !view.canWrite) {
+      loadIncoming();
+      loadSent();
+    }
+    couldWrite.current = view.canWrite;
+  }, [view.canWrite, loadIncoming, loadSent]);
+
   if ((!chatId && listsLoaded) || view.status === "ended") return <EndedChat />;
   if (view.status === "unavailable") {
     return <EndedChat title="This chat is no longer available" copy="You can’t open this chat anymore." />;

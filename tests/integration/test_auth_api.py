@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.auth import config, service, tokens
 from app.auth.dependencies import AdminUser, CurrentUser
 from app.database.dependencies import get_db
-from app.database.models import AuthSession
+from app.database.models import AuthSession, PushToken
 
 DEFAULT_PASSWORD = "campus123"  # same as make_user in conftest.py
 
@@ -211,6 +211,22 @@ def test_revoke_all_sessions_signs_out_every_device(client, db, make_user):
     for device in (phone, tablet):
         assert client.get("/auth/me", headers=bearer(device["access_token"])).status_code == 401
         assert client.post("/auth/refresh", json={"refresh_token": device["refresh_token"]}).status_code == 401
+
+
+def test_revoke_all_sessions_removes_the_devices_push_tokens(client, db, make_user):
+    """A signed-out device gets no more notifications of the account (suspension,
+    password reset); the app registers its token again at the next sign-in."""
+    user = make_user()
+    other = make_user(email="other@itu.edu.tr")
+    db.add_all([
+        PushToken(user_id=user.id, token="phone", platform="ANDROID"),
+        PushToken(user_id=other.id, token="other-phone", platform="IOS"),
+    ])
+    db.commit()
+
+    service.revoke_all_sessions(db, user.id)
+
+    assert [row.token for row in db.query(PushToken).all()] == ["other-phone"]
 
 
 def test_refresh_token_is_not_stored_in_plain_text(client, db, make_user):
