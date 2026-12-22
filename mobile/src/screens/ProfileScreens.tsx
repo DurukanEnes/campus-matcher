@@ -118,7 +118,7 @@ export function EditProfileScreen() {
   const { profile, status, error, reload } = useProfile();
   if (!profile) {
     return (
-      <Page showTabs={false}>
+      <Page showTabs={false} avoidKeyboard>
         <PageHeader title="Edit your profile" subtitle="Make your intro feel like you" onBack={() => navigation.goBack()} />
         <ProfileLoadState status={status} message={error?.message} onRetry={reload} />
       </Page>
@@ -162,7 +162,7 @@ function EditProfileForm({ profile, onDone }: { profile: MyProfile; onDone: () =
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Edit your profile" subtitle="Make your intro feel like you" onBack={onDone} />
       <Field label="Name" value={name} onChangeText={setName} placeholder="Your name" error={errors.name} />
       <Field

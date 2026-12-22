@@ -89,7 +89,7 @@ export default function ActivityDetailScreen() {
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="A plan worth joining" subtitle="Activity details" onBack={() => navigation.goBack()} />
       <Card style={styles.hero}>
         <View style={styles.heroTop}>
@@ -188,7 +188,7 @@ const stateCopy: Record<Exclude<SendRequestResult, "sent">, { title: string; bod
   "own-post": { title: "This is your plan", body: "Requests from other members will appear in your inbox." },
   duplicate: { title: "Request sent", body: "You already asked to join. The host will accept or decline soon." },
   blocked: { title: "You blocked this member", body: "You can't send requests to members you've blocked. Unblock them to join." },
-  closed: { title: "This plan is already matched", body: "The host has found a companion, so it no longer takes requests." },
+  closed: { title: "This plan is no longer open", body: "The host has found a companion, or the plan has already ended." },
   "not-found": { title: "Plan not found", body: "It may have ended or been removed." },
 };
 

@@ -105,6 +105,8 @@ export type JoinActivityService = {
   /** Ids of the members this member has blocked. */
   getBlockedMemberIds(): Promise<number[]>;
   getIncomingRequests(activityId: number): Promise<IncomingJoinRequestBody[]>;
+  /** The requests for all of the member's own posts, or null when the server has no such endpoint yet. */
+  getInbox?(): Promise<IncomingJoinRequestBody[] | null>;
   /** The member's own requests with their current status, newest first. */
   getSentRequests(): Promise<JoinRequestBody[]>;
   sendJoinRequest(activityId: number, message: string): Promise<JoinRequestBody>;
@@ -365,6 +367,15 @@ export function createJoinActivityService(
     },
     getIncomingRequests(activityId) {
       return call(() => client.get<IncomingJoinRequestBody[]>(`/activities/${activityId}/requests`));
+    },
+    async getInbox() {
+      try {
+        return (await client.get<IncomingJoinRequestBody[]>("/requests/incoming")).data;
+      } catch (error) {
+        const status = isAxiosError(error) ? error.response?.status : undefined;
+        if (status === 404 || status === 405) return null;
+        throw toJoinActivityError(error);
+      }
     },
     getSentRequests() {
       return call(() => client.get<JoinRequestBody[]>("/requests/sent"));

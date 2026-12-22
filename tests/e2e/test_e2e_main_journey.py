@@ -98,6 +98,7 @@ def test_register_post_request_match_chat_report_end_of_day(
     assert ali.chat_status(ali_chat).json()["can_write"] is False
     assert ali.history(ali_chat) == ["Me too?"]
     with ali.chat(ali_chat) as declined_ws:
+        assert declined_ws.receive() == {"type": "chat_read_only"}
         assert declined_ws.say("a-1", "Hello?")["code"] == "CHAT_READ_ONLY"
     assert mert.chat_status(chat_id).json()["can_write"] is True
 

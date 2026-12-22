@@ -150,8 +150,11 @@ export function JoinActivityProvider({
           nextCursor.current = page.nextCursor;
           feedPages.current = count;
           remember(items);
-          // A post that is back in the feed is open again, e.g. after its match was cancelled.
-          setOutcomes((current) => without(current, (id, outcome) => outcome === "closed" && items.some((item) => item.id === id)));
+          // A post that is back in the feed can be requested again, e.g. after its match was
+          // cancelled ("closed") or its host unblocked the member ("not-found").
+          setOutcomes((current) =>
+            without(current, (id, outcome) => (outcome === "closed" || outcome === "not-found") && items.some((item) => item.id === id)),
+          );
           setFeed({ items, status: "ready", error: null, hasMore: page.hasMore, loadingMore: false });
         })
         .catch((error: unknown) => {
@@ -243,8 +246,11 @@ export function JoinActivityProvider({
     // Without the block list the inbox still opens; blocks of this session are known anyway.
     const blockedIds = service.getBlockedMemberIds().catch(() => []);
     loadOwnActivities()
-      .then((own) =>
-        Promise.all(
+      .then(async (own) => {
+        // One request for the whole inbox; a server without it is asked post by post.
+        const inbox = await service.getInbox?.();
+        if (inbox) return [inbox];
+        return Promise.all(
           own.map((activity) =>
             service.getIncomingRequests(Number(activity.id)).catch((error: unknown) => {
               // A post removed meanwhile has no requests; it must not empty the whole inbox.
@@ -252,8 +258,8 @@ export function JoinActivityProvider({
               throw error;
             }),
           ),
-        ),
-      )
+        );
+      })
       .then(async (lists) => {
         const blocked = new Set((await blockedIds).map(String));
         if (load !== inboxLoad.current) return;
@@ -277,11 +283,20 @@ export function JoinActivityProvider({
       .getSentRequests()
       .then((list) => {
         if (load !== sentLoad.current) return;
-        const posts = list.flatMap((body) =>
-          body.activity ? [fromRequestActivity(body.activity, body.status, nowRef.current())] : [],
-        );
-        // Posts already known from the feed have more details, so only the missing ones are added.
-        setActivities((current) => ({ ...Object.fromEntries(posts.map((post) => [post.id, post])), ...current }));
+        const posts = new Map<string, Activity>();
+        for (const body of list) {
+          if (!body.activity) continue;
+          const post = fromRequestActivity(body.activity, body.status, nowRef.current());
+          // Of several requests for one post (declined, then accepted), the accepted one counts.
+          if (!posts.has(post.id) || post.status === "matched") posts.set(post.id, post);
+        }
+        // The host may have changed the plan since it was seen in the feed, and "Tomorrow" may be
+        // today by now, so the new details win. Only the note is missing in this answer.
+        setActivities((current) => {
+          const next = { ...current };
+          for (const post of posts.values()) next[post.id] = { ...post, note: current[post.id]?.note ?? post.note };
+          return next;
+        });
         setSent({ requests: list.map((body) => fromSentRequest(body, me)), status: "ready", error: null });
         // The list says which posts have a pending request, so remembered "duplicate" answers are out of date.
         setOutcomes((current) => without(current, (_id, outcome) => outcome === "duplicate"));

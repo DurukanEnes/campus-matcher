@@ -46,7 +46,7 @@ export function DeleteAccountScreen() {
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Delete account" subtitle="This is permanent" onBack={() => navigation.goBack()} />
       <View style={styles.warning}>
         <Text style={styles.warningTitle}>Before you go</Text>

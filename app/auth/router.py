@@ -46,11 +46,12 @@ def _registration_exception(exc: service.AuthError) -> HTTPException:
     "/register",
     status_code=201,
     response_model=RegisterResponse,
-    responses={code: {"model": ErrorResponse} for code in (400, 409, 503)},
+    responses={code: {"model": ErrorResponse} for code in (400, 409, 429, 503)},
 )
 def register(body: RegisterRequest, db: DbSession) -> RegisterResponse:
     """FR-01, FR-02. Creates an unverified account and e-mails a 6-digit code.
     400 INVALID_EMAIL_DOMAIN or WEAK_PASSWORD, 409 EMAIL_TAKEN,
+    429 CODE_RATE_LIMITED with Retry-After when no code can be sent and none is still valid,
     503 EMAIL_UNAVAILABLE (the account is kept; use /auth/resend-code)."""
     try:
         email = registration.register(db, body.email, body.password, body.display_name)

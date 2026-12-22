@@ -54,6 +54,7 @@ export function authErrorMessage(error: unknown): string {
   if (!(error instanceof AuthError)) return unexpectedError;
   const wait = error.retryAfterSeconds;
   if (error.code === "CODE_RATE_LIMITED" && wait) {
+    if (wait > 120) return `Too many codes were requested. Wait ${Math.ceil(wait / 60)} minutes before requesting another code.`;
     return `Wait ${wait} seconds before requesting another code.`;
   }
   if (error.code === "LOGIN_LOCKED" && wait) {
@@ -113,7 +114,7 @@ export function RegisterScreen() {
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Join the campus" subtitle="Create your member account" onBack={() => navigation.goBack()} />
       <Text style={styles.note}>CampusMatcher is open to İTÜ students and staff with an @itu.edu.tr address.</Text>
       <Field label="Your name" value={form.displayName} onChangeText={update("displayName")} placeholder="How should we call you?" error={errors.displayName} />
@@ -166,7 +167,7 @@ export function VerifyEmailScreen() {
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Check your inbox" subtitle="One quick step, then you’re in" onBack={() => navigation.goBack()} />
       <Text style={styles.verifyIcon}>✉</Text>
       <Text style={styles.note}>We sent a six-digit verification code to {params.email}.</Text>
@@ -220,7 +221,7 @@ export function LoginScreen() {
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Welcome back" subtitle="Pick up where campus left you" onBack={() => navigation.goBack()} />
       <Field label="İTÜ e-mail" value={form.email} onChangeText={update("email")} placeholder="name@itu.edu.tr" keyboardType="email-address" error={errors.email} />
       <Field label="Password" value={form.password} onChangeText={update("password")} placeholder="Your password" secureTextEntry error={errors.password} />
@@ -273,7 +274,7 @@ export function ForgotPasswordScreen() {
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Forgot your password?" subtitle="We’ll send you a reset code" onBack={() => navigation.goBack()} />
       <Text style={styles.note}>Enter the @itu.edu.tr address of your account. A six-digit code will be sent to it.</Text>
       <Field label="İTÜ e-mail" value={email} onChangeText={setEmail} placeholder="name@itu.edu.tr" keyboardType="email-address" error={emailError} />
@@ -332,7 +333,7 @@ export function ResetPasswordScreen() {
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Set a new password" subtitle="Use the code from your inbox" onBack={() => navigation.goBack()} />
       <Text style={styles.note}>If {params.email} has an account, we sent a six-digit code to it.</Text>
       <Field label="Reset code" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" error={errors.code} />

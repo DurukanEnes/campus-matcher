@@ -71,6 +71,7 @@ export type ActivityErrorCode =
   | "POST_NOT_FOUND"
   | "SESSION_EXPIRED"
   | "INVALID_POST"
+  | "RATE_LIMITED"
   | "NETWORK"
   | "UNKNOWN";
 
@@ -98,6 +99,7 @@ const errorCopy: Record<ActivityErrorCode, { message: string; field?: PostField 
   POST_NOT_OPEN: { message: "This plan is already matched, so it can't be changed or deleted." },
   POST_NOT_FOUND: { message: "This plan has ended or was removed." },
   SESSION_EXPIRED: { message: "Your session has ended. Sign in again." },
+  RATE_LIMITED: { message: "Too many requests. Wait a moment and try again." },
   INVALID_POST: { message: "Check the details and try again." },
   NETWORK: { message: "Can’t reach CampusMatcher. Check your connection and try again." },
   UNKNOWN: { message: "Something went wrong. Try again." },
@@ -117,6 +119,7 @@ export function toActivityApiError(error: unknown): ActivityApiError {
   const detail = (data as { detail?: unknown } | undefined)?.detail;
   const code = typeof detail === "object" && detail !== null && "code" in detail ? (detail as { code: unknown }).code : undefined;
   if (typeof code === "string" && code in errorCopy) return activityError(code as ActivityErrorCode);
+  if (status === 429) return activityError("RATE_LIMITED");
   if (status === 404) return activityError("POST_NOT_FOUND");
   if (status === 400 || status === 422) return activityError("INVALID_POST");
   return activityError("UNKNOWN");

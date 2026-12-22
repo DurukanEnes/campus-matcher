@@ -33,6 +33,7 @@ from app.chat.schemas import (
     SendMessageFrame,
     ack_frame,
     auth_ok_frame,
+    chat_read_only_frame,
     error_frame,
     message_frame,
     parse_frame_type,
@@ -215,7 +216,17 @@ async def chat_socket(websocket: WebSocket, chat_id: int, db: DbSession) -> None
     # Register before answering: once the client has auth_ok, the member counts as online.
     chat_manager.connect(chat_id, user_id, websocket, session_id)
     try:
+        # Read again now that live changes reach this connection (app/chat/live.py): the chat
+        # may have become read-only while the client was offline, or since the check above.
+        access = await run_in_threadpool(resolve_chat_access, db, chat_id, user_id)
+        await run_in_threadpool(db.rollback)
+        if access is None or not access.can_read:
+            code = CLOSE_CHAT_NOT_FOUND if access is None else CLOSE_FORBIDDEN
+            await chat_manager.close(chat_id, websocket, code)
+            return
         await websocket.send_json(auth_ok_frame())
+        if not access.can_write:
+            await _send(websocket, chat_read_only_frame())
         while websocket.application_state == WebSocketState.CONNECTED:
             frame = _decode(await websocket.receive_text())
             # The session can end while the socket is open: ask before every frame.

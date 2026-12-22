@@ -42,7 +42,9 @@ def delete_account(db: Session, member: User, password: str) -> None:
         post = db.scalar(select(ActivityPost).where(ActivityPost.id == post_id).with_for_update())
         match = db.scalar(select(Match).where(Match.activity_id == post_id).with_for_update())
         if post is not None and match is not None:
-            notices.append(matches.cancel_locked(db, post, match, user.id, enforce_start=False))
+            notice = matches.cancel_or_clear(db, post, match, user.id)
+            if notice is not None:
+                notices.append(notice)
     db.execute(delete(EmailVerification).where(EmailVerification.email == user.email))
     db.delete(user)
     db.commit()

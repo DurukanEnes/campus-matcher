@@ -157,6 +157,7 @@ export type ChatEntry = {
  * loading: the history is read. connecting / reconnecting: the socket is opening.
  * live: messages can be sent. ended / unavailable: final (see ChatErrorCode).
  * error: the history could not be read; `retry` tries again.
+ * In a chat that became read-only, `error` names the messages that could not be sent.
  */
 export type ChatStatus = "loading" | "connecting" | "live" | "reconnecting" | "ended" | "unavailable" | "error";
 
@@ -198,10 +199,14 @@ export class ChatConnection {
   private error: string | null = null;
   private readonly messages = new Map<number, MessageBody>();
   private pending: Pending[] = [];
+  /** Messages the read-only chat did not take; the member is told about them. */
+  private unsent: Pending[] = [];
   private socket: ChatSocket | null = null;
   private cancelRetry: (() => void) | null = null;
   private attempt = 0;
   private stopped = false;
+  /** The app is in the background: no socket, so the server sends push notifications instead. */
+  private paused = false;
   /** The token sent in the open socket's first frame. */
   private sentToken: string | undefined;
 
@@ -239,6 +244,33 @@ export class ChatConnection {
     const socket = this.socket;
     this.socket = null;
     socket?.close(1000);
+  }
+
+  /**
+   * The app went to the background. While the socket is open the server takes the member as
+   * online and sends no push notification (FR-18), so it is closed until `resume`.
+   */
+  pause(): void {
+    if (this.paused || this.stopped) return;
+    this.paused = true;
+    this.cancelRetry?.();
+    this.cancelRetry = null;
+    const socket = this.socket;
+    this.socket = null;
+    if (!socket) return;
+    this.update({ status: "reconnecting" });
+    socket.close(1000);
+  }
+
+  /** The app is back: connects again, sends what waited, and reads the missed messages. */
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    if (this.stopped || this.socket) return;
+    if (this.status === "connecting" || this.status === "reconnecting") {
+      this.attempt = 0;
+      this.connect("reconnecting");
+    }
   }
 
   /** Sends a message; returns why it was refused, or undefined when it was sent. */
@@ -283,6 +315,7 @@ export class ChatConnection {
 
   private connect(status: "connecting" | "reconnecting"): void {
     this.update({ status });
+    if (this.paused) return; // `resume` connects
     const socket = this.service.openSocket(this.chatId);
     this.socket = socket;
     socket.onopen = () => {
@@ -354,7 +387,7 @@ export class ChatConnection {
   }
 
   private scheduleReconnect(): void {
-    if (this.stopped || this.isFinal() || this.socket || this.cancelRetry) return;
+    if (this.stopped || this.paused || this.isFinal() || this.socket || this.cancelRetry) return;
     const delay = this.delays[Math.min(this.attempt, this.delays.length - 1)];
     this.attempt += 1;
     this.cancelRetry = this.schedule(() => {
@@ -366,6 +399,7 @@ export class ChatConnection {
   /** The chat became read-only: messages that wait for an ack can no longer be sent. */
   private readOnly(): void {
     this.canWrite = false;
+    this.unsent = [...this.unsent, ...this.pending];
     this.pending = [];
     this.emit();
   }
@@ -388,7 +422,9 @@ export class ChatConnection {
   private store(message: MessageBody): void {
     this.messages.set(message.id, message);
     if (message.client_message_id) {
-      this.pending = this.pending.filter((item) => item.clientId !== message.client_message_id);
+      const others = (item: Pending) => item.clientId !== message.client_message_id;
+      this.pending = this.pending.filter(others);
+      this.unsent = this.unsent.filter(others); // stored after all; only its ack was lost
     }
   }
 
@@ -427,6 +463,12 @@ export class ChatConnection {
       mine: true,
       pending: true,
     }));
-    this.onChange({ status: this.status, canWrite: this.canWrite, messages: [...stored, ...waiting], error: this.error });
+    const notSent = this.unsent.length > 0 ? `Not sent: ${this.unsent.map((item) => `“${item.text}”`).join(", ")}` : null;
+    this.onChange({
+      status: this.status,
+      canWrite: this.canWrite,
+      messages: [...stored, ...waiting],
+      error: this.error ?? notSent,
+    });
   }
 }

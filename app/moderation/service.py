@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.activities import matches
 from app.auth import service as auth_service
-from app.auth.service import ACTIVE, SUSPENDED, AuthError
+from app.auth.service import ACTIVE, SUSPENDED, AuthError, counts_as_active
 from app.chat.live import chat_ids_of_member, chat_ids_of_requests, push_chat_changes
 from app.database.models import (
     ActivityPost,
@@ -146,6 +146,19 @@ def block(db: Session, blocker: User, blocked_id: int, now: datetime | None = No
         return False
 
     db.add(Block(blocker_id=blocker.id, blocked_id=blocked_id, created_at=now))
+    try:
+        db.flush()
+    except IntegrityError:  # the same block was sent twice at once
+        db.rollback()
+        return False
+    # Requests are sent, answered, and cancelled under the lock of their post, so the
+    # requests read below cannot change (e.g. be accepted) before this commit.
+    db.execute(
+        select(ActivityPost.id)
+        .where(ActivityPost.owner_id.in_((blocker.id, blocked_id)))
+        .order_by(ActivityPost.id)
+        .with_for_update()
+    ).all()
     notices = []
     between = db.execute(_requests_between(blocker.id, blocked_id)).all()
     chat_ids_between = chat_ids_of_requests(db, [request.id for request, _ in between])
@@ -352,6 +365,8 @@ def _report_counts(db: Session, member_ids: set[int]) -> dict[int, int]:
 def _report_out(db: Session, report: Report, now: datetime, counts: dict[int, int]) -> dict:
     reporter = _member(db, report.reporter_id)
     reported = _member(db, report.reported_user_id)
+    # A suspension whose time is over has ended, even before the member logs in again (FR-23).
+    active = counts_as_active(reported, now)
     evidence = _live_evidence(report, now)
     return {
         "id": report.id,
@@ -367,8 +382,8 @@ def _report_out(db: Session, report: Report, now: datetime, counts: dict[int, in
             user_id=reported.id,
             display_name=reported.display_name,
             email=reported.email,
-            status=reported.status,
-            suspended_until=reported.suspended_until,
+            status=ACTIVE if active else reported.status,
+            suspended_until=None if active else reported.suspended_until,
         )
         if reported
         else None,
@@ -465,7 +480,9 @@ def _suspension_out(user: User) -> SuspensionOut:
 def suspend_user(
     db: Session, admin: User, user_id: int, duration: str, now: datetime | None = None
 ) -> SuspensionOut:
-    """Suspend the account, cancel its matches and end its sessions."""
+    """Suspend the account, cancel its matches and end its sessions. A suspension that
+    already ends later stays as it is: a second report cannot shorten it (to shorten one,
+    lift it first)."""
     now = _now(now)
     user = db.get(User, user_id)
     if user is None:
@@ -474,8 +491,13 @@ def suspend_user(
         raise AuthError(*CANNOT_SUSPEND_ADMIN)
     length = SUSPENSION_LENGTH[duration]
     chat_ids = chat_ids_of_member(db, user.id)
+    until = now + length if length else None
+    if user.status == SUSPENDED and not counts_as_active(user, now):
+        current = user.suspended_until
+        if current is None or (until is not None and _aware(current) > until):
+            until = current
     user.status = SUSPENDED
-    user.suspended_until = now + length if length else None
+    user.suspended_until = until
     activity_ids = db.scalars(
         select(ActivityPost.id)
         .join(Match, Match.activity_id == ActivityPost.id)
@@ -488,7 +510,9 @@ def suspend_user(
         post = db.scalar(select(ActivityPost).where(ActivityPost.id == activity_id).with_for_update())
         match = db.scalar(select(Match).where(Match.activity_id == activity_id).with_for_update())
         if post is not None and match is not None:
-            notices.append(matches.cancel_locked(db, post, match, user.id, enforce_start=False))
+            notice = matches.cancel_or_clear(db, post, match, user.id)
+            if notice is not None:
+                notices.append(notice)
     # Remove pending requests sent by the member and all their open posts;
     # cascades remove the corresponding requests, chats and messages.
     db.execute(delete(JoinRequest).where(JoinRequest.requester_id == user.id, JoinRequest.status == "PENDING"))

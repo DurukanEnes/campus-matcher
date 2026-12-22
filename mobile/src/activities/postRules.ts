@@ -11,6 +11,9 @@ export const VENUES: Record<ActivityCategory, string[]> = {
   Cafeteria: ["Central Cafeteria", "Faculty Cafeteria"],
 };
 
+/** The longest note the API accepts (app/activities/schemas.py). */
+export const NOTE_MAX_LENGTH = 300;
+
 export type PostDraft = {
   category: ActivityCategory;
   venue: string | null;
