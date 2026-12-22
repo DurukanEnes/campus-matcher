@@ -129,6 +129,8 @@ function fakeBackend() {
         status: "PENDING",
         created_at: "2026-12-08T10:00:00Z",
         responded_at: null,
+        // The backend opens the request's chat with the request message (WBS-6.1).
+        chat_id: 700 + nextRequestId - 1,
       };
       requests.unshift(request);
       return request;
@@ -416,6 +418,44 @@ describe("sent requests and changed statuses", () => {
   });
 });
 
+describe("opening the activity chat (WBS-6.2b)", () => {
+  test.each(["PENDING", "ACCEPTED", "REJECTED", "CANCELLED"] as const)(
+    "a %s request opens its chat from the Sent tab",
+    async (status) => {
+      const backend = fakeBackend();
+      const request = await backend.serviceFor(ECE.id).sendJoinRequest(11, "Hi Ada!");
+      backend.requests[0].status = status;
+      mockParams = { tab: "Sent" };
+      await renderAs(ECE, backend.serviceFor(ECE.id), <RequestsScreen />);
+
+      await fireEvent.press(await screen.findByRole("button", { name: "Open activity chat" }));
+
+      expect(mockNavigate).toHaveBeenCalledWith("Chat", { requestId: String(request.id), chatId: String(request.chat_id) });
+    },
+  );
+
+  test("the owner opens a pending request's chat before answering", async () => {
+    const backend = fakeBackend();
+    const request = await backend.serviceFor(ECE.id).sendJoinRequest(11, "Hi Ada!");
+    await renderAs(ADA, backend.serviceFor(ADA.id), <RequestsScreen />);
+
+    await fireEvent.press(await screen.findByRole("button", { name: "Open activity chat" }));
+
+    expect(mockNavigate).toHaveBeenCalledWith("Chat", { requestId: String(request.id), chatId: String(request.chat_id) });
+  });
+
+  test("a request without a chat shows no chat button", async () => {
+    const backend = fakeBackend();
+    await backend.serviceFor(ECE.id).sendJoinRequest(11, "Hi Ada!");
+    backend.requests[0].chat_id = null;
+    mockParams = { tab: "Sent" };
+    await renderAs(ECE, backend.serviceFor(ECE.id), <RequestsScreen />);
+
+    expect(await screen.findByText("“Hi Ada!”")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open activity chat" })).toBeNull();
+  });
+});
+
 describe("request inbox (FR-14, FR-15)", () => {
   /** Ece and Mert both ask to join Ada's gym post. */
   async function withTwoRequests() {
@@ -454,6 +494,8 @@ describe("request inbox (FR-14, FR-15)", () => {
     expect(screen.getByText("You’re matched for this plan.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Accept/ })).toBeNull();
     expect(backend.posts[0].status).toBe("MATCHED");
+    // As in demo mode, the chat with the new match opens.
+    expect(mockNavigate).toHaveBeenCalledWith("Chat", { requestId: String(eceRequest.id), chatId: String(eceRequest.chat_id) });
   });
 
   test("declining a request leaves the other one pending", async () => {
@@ -480,6 +522,18 @@ describe("request inbox (FR-14, FR-15)", () => {
 
     expect(await screen.findByText("This request was already answered.")).toBeTruthy();
     expect(service.getMyActivities).toHaveBeenCalledTimes(2);
+    expect(mockNavigate).not.toHaveBeenCalledWith("Chat", expect.anything());
+  });
+
+  test("declining a request does not open its chat", async () => {
+    const backend = await withTwoRequests();
+    await renderAs(ADA, backend.serviceFor(ADA.id), <RequestsScreen />);
+    await screen.findByText("Ece Yılmaz");
+
+    await fireEvent.press(screen.getAllByRole("button", { name: "Decline" })[0]);
+
+    expect(await screen.findByText("DECLINED")).toBeTruthy();
+    expect(mockNavigate).not.toHaveBeenCalledWith("Chat", expect.anything());
   });
 
   test("an owner with no requests sees the empty inbox", async () => {
