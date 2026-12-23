@@ -208,7 +208,7 @@ function ApiReportScreen({ api }: { api: ModerationApi }) {
 
 const styles = StyleSheet.create({
   target: { padding: spacing.lg, borderRadius: 16, backgroundColor: colors.primarySoft },
-  targetLabel: { color: colors.primary, fontSize: 10, fontWeight: "700", letterSpacing: 1.2 },
+  targetLabel: { color: colors.primary, fontSize: typography.caption, fontWeight: "700", letterSpacing: 1.2 },
   targetName: { color: colors.ink, fontSize: typography.label, fontWeight: "700", marginTop: spacing.sm },
   targetMeta: { color: colors.muted, fontSize: typography.caption, marginTop: spacing.xs },
   missing: { gap: spacing.sm },
@@ -221,5 +221,5 @@ const styles = StyleSheet.create({
   privacyCopy: { flex: 1, color: colors.muted, fontSize: typography.caption, lineHeight: 17 },
   hint: { color: colors.muted, textAlign: "center", fontSize: typography.caption, marginTop: spacing.sm },
   error: { color: colors.danger, fontSize: typography.label, lineHeight: 20, marginBottom: spacing.md },
-  footnote: { color: colors.muted, textAlign: "center", fontSize: 10, marginTop: spacing.md },
+  footnote: { color: colors.muted, textAlign: "center", fontSize: typography.caption, marginTop: spacing.md },
 });

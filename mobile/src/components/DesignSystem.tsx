@@ -1,17 +1,23 @@
-import type { PropsWithChildren, ReactNode } from "react";
+import { useEffect, useState, type PropsWithChildren, type ReactNode } from "react";
 import {
+  ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   type StyleProp,
   StyleSheet,
   Text,
   TextInput,
+  type TextStyle,
   View,
   type ViewStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { colors, radii, spacing, typography } from "../theme/tokens";
+import { easedGradient } from "../theme/gradients";
+import { colors, radii, spacing, touchTarget, typography } from "../theme/tokens";
+import { CrossfadeIcon, Pulse } from "./motion";
 
 export type TabName = "Home" | "ActivityFeed" | "Requests" | "Profile";
 
@@ -21,6 +27,25 @@ const tabItems: { name: TabName; label: string; icon: string }[] = [
   { name: "Requests", label: "Requests", icon: "♡" },
   { name: "Profile", label: "Profile", icon: "○" },
 ];
+
+function useKeyboardOpen(): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const ios = Platform.OS === "ios";
+    const shown = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setOpen(true));
+    const hidden = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setOpen(false));
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, []);
+  return open;
+}
+
+/** Keeps the last content above the home indicator; not needed while the keyboard covers it. */
+function BottomInset() {
+  return useKeyboardOpen() ? null : <SafeAreaView edges={["bottom"]} />;
+}
 
 export function Page({
   children,
@@ -37,19 +62,27 @@ export function Page({
   /** Lifts the page above the keyboard, for screens with an input at the bottom. */
   avoidKeyboard?: boolean;
 }>) {
+  const hasTabs = Boolean(showTabs && onTabSelect);
   const page = (
     <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]} testID="page-safe-area">
       {scrollable ? (
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={styles.pageContent}
+          // The page follows the finger past its edge and springs back, also when it is short.
+          alwaysBounceVertical
+          overScrollMode="always"
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           {children}
+          {hasTabs ? null : <BottomInset />}
         </ScrollView>
       ) : (
-        <View style={[styles.scroll, styles.pageContent]}>{children}</View>
+        <View style={[styles.scroll, styles.pageContent]}>
+          {children}
+          {hasTabs ? null : <BottomInset />}
+        </View>
       )}
       {showTabs && onTabSelect ? (
         <BottomTabs activeTab={activeTab} onTabSelect={onTabSelect} />
@@ -72,6 +105,7 @@ export function BrandMark({ size = 42 }: { size?: number }) {
   return (
     <View
       accessibilityLabel="CampusMatcher"
+      needsOffscreenAlphaCompositing
       style={[styles.brandMark, { width: size, height: size, borderRadius: size * 0.34 }]}
     >
       <View style={styles.brandLeaf} />
@@ -85,25 +119,32 @@ export function PageHeader({
   subtitle,
   onBack,
   action,
+  inline = false,
 }: {
   title: string;
   subtitle?: string;
   onBack?: () => void;
   action?: ReactNode;
+  /** Keeps the back button beside the title where height is scarce (chat). */
+  inline?: boolean;
 }) {
+  // Above the title, so that the title starts on the same line as the rest of the page.
+  const back = onBack ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Go back"
+      hitSlop={spacing.sm}
+      onPress={onBack}
+      style={({ pressed }) => [styles.backButton, pressed ? styles.backPressed : null]}
+    >
+      <Text style={styles.backGlyph}>‹</Text>
+    </Pressable>
+  ) : null;
   return (
     <View style={styles.header}>
+      {inline ? null : back}
       <View style={styles.headerTitleRow}>
-        {onBack ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            onPress={onBack}
-            style={styles.backButton}
-          >
-            <Text style={styles.backGlyph}>‹</Text>
-          </Pressable>
-        ) : null}
+        {inline ? back : null}
         <View style={styles.headerText}>
           <Text style={styles.headerTitle}>{title}</Text>
           {subtitle ? <Text style={styles.headerSubtitle}>{subtitle}</Text> : null}
@@ -142,28 +183,69 @@ export function Button({
   variant = "primary",
   icon,
   disabled = false,
+  loading = false,
 }: {
   label: string;
   onPress: () => void;
   variant?: "primary" | "secondary" | "quiet" | "danger";
   icon?: string;
   disabled?: boolean;
+  /** The action is running: shows a spinner beside the label and blocks a second press. */
+  loading?: boolean;
 }) {
+  const blocked = disabled || loading;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      disabled={disabled}
+      accessibilityState={{ disabled: blocked, busy: loading }}
+      disabled={blocked}
+      // The label and the background fade as one, without showing through each other.
+      needsOffscreenAlphaCompositing
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
         buttonStyles[variant],
-        pressed && !disabled ? styles.buttonPressed : null,
-        disabled ? styles.buttonDisabled : null,
+        pressed && !blocked ? styles.buttonPressed : null,
+        disabled && !loading ? styles.buttonDisabled : null,
       ]}
     >
-      {icon ? <Text style={[styles.buttonIcon, textButtonStyles[variant]]}>{icon}</Text> : null}
-      <Text style={[styles.buttonText, textButtonStyles[variant]]}>{label}</Text>
+      {loading ? (
+        <ActivityIndicator size="small" color={textButtonStyles[variant].color} />
+      ) : icon ? (
+        <Text style={[styles.buttonIcon, textButtonStyles[variant]]}>{icon}</Text>
+      ) : null}
+      <Text
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
+        numberOfLines={1}
+        style={[styles.buttonText, textButtonStyles[variant]]}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** A quiet text button. Its label lines up with the page; the pressed highlight sticks out around it. */
+export function TextAction({
+  label,
+  onPress,
+  role = "button",
+  tone = "primary",
+}: {
+  label: string;
+  onPress: () => void;
+  role?: "button" | "link";
+  tone?: "primary" | "danger";
+}) {
+  return (
+    <Pressable
+      accessibilityRole={role}
+      onPress={onPress}
+      style={({ pressed }) => [styles.textAction, pressed ? styles.textActionPressed : null]}
+    >
+      <Text style={[styles.textActionLabel, tone === "danger" ? styles.textActionDanger : null]}>{label}</Text>
     </Pressable>
   );
 }
@@ -178,14 +260,16 @@ export function Chip({
   onPress: () => void;
 }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={[styles.chip, selected ? styles.chipSelected : null]}
-    >
-      <Text style={[styles.chipText, selected ? styles.chipTextSelected : null]}>{label}</Text>
-    </Pressable>
+    <Pulse trigger={selected ? "selected" : null}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        onPress={onPress}
+        style={[styles.chip, selected ? styles.chipSelected : null]}
+      >
+        <Text style={[styles.chipText, selected ? styles.chipTextSelected : null]}>{label}</Text>
+      </Pressable>
+    </Pulse>
   );
 }
 
@@ -197,8 +281,40 @@ export function Tag({
   tone?: "green" | "peach" | "lavender" | "muted";
 }) {
   return (
-    <View style={[styles.tag, tagStyles[tone]]}>
-      <Text style={[styles.tagText, tagTextStyles[tone]]}>{label}</Text>
+    // A status that changes while it is on screen (PENDING to MATCHED) pulses once.
+    <Pulse trigger={label} style={[styles.tag, tagStyles[tone]]}>
+      <Text numberOfLines={1} style={[styles.tagText, tagTextStyles[tone]]}>
+        {label}
+      </Text>
+    </Pulse>
+  );
+}
+
+/** Someone's words, with the opening quotation mark in the margin so that the lines start together. */
+export function HangingQuote({ children, style }: { children: string; style?: StyleProp<TextStyle> }) {
+  return (
+    <View>
+      <Text accessibilityElementsHidden importantForAccessibility="no" style={[style, styles.quoteMark]}>
+        “
+      </Text>
+      <Text style={style}>{`${children}”`}</Text>
+    </View>
+  );
+}
+
+function EyeIcon({ crossed }: { crossed: boolean }) {
+  return (
+    <View style={styles.eye}>
+      <View style={styles.eyeLidBox}>
+        <View style={styles.eyeLid} />
+      </View>
+      <View style={styles.eyePupil} />
+      {crossed ? (
+        <>
+          <View style={[styles.eyeSlash, styles.eyeSlashGap]} />
+          <View style={styles.eyeSlash} />
+        </>
+      ) : null}
     </View>
   );
 }
@@ -235,6 +351,7 @@ export function Field({
   secureTextEntry = false,
   error,
   maxLength,
+  code = false,
 }: {
   label: string;
   value: string;
@@ -245,23 +362,53 @@ export function Field({
   secureTextEntry?: boolean;
   error?: string;
   maxLength?: number;
+  /** A one-time code: wide digits of equal width, with a slashed zero where the platform has one. */
+  code?: boolean;
 }) {
+  const [focused, setFocused] = useState(false);
+  const [shown, setShown] = useState(false);
+  const plain = secureTextEntry || code || keyboardType === "email-address";
   return (
     <View style={styles.fieldGroup}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput
-        accessibilityLabel={label}
-        autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"}
-        keyboardType={keyboardType ?? "default"}
-        multiline={multiline}
-        maxLength={maxLength}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={colors.muted}
-        secureTextEntry={secureTextEntry}
-        style={[styles.field, multiline ? styles.multilineField : null, error ? styles.fieldInvalid : null]}
-        value={value}
-      />
+      <View
+        testID="field-box"
+        style={[
+          styles.fieldBox,
+          multiline ? styles.multilineBox : null,
+          focused ? styles.fieldFocused : null,
+          error ? styles.fieldInvalid : null,
+          error && focused ? styles.fieldInvalidFocused : null,
+        ]}
+      >
+        <TextInput
+          accessibilityLabel={label}
+          autoCapitalize={plain ? "none" : "sentences"}
+          autoCorrect={plain ? false : undefined}
+          autoComplete={secureTextEntry ? "password" : code ? "one-time-code" : keyboardType === "email-address" ? "email" : undefined}
+          keyboardType={keyboardType ?? "default"}
+          multiline={multiline}
+          maxLength={maxLength}
+          onBlur={() => setFocused(false)}
+          onChangeText={onChangeText}
+          onFocus={() => setFocused(true)}
+          placeholder={placeholder}
+          placeholderTextColor={colors.muted}
+          secureTextEntry={secureTextEntry && !shown}
+          style={[styles.field, multiline ? styles.multilineField : null, code ? styles.codeField : null]}
+          value={value}
+        />
+        {secureTextEntry ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={shown ? "Hide password" : "Show password"}
+            onPress={() => setShown((current) => !current)}
+            style={styles.eyeButton}
+          >
+            <CrossfadeIcon active={shown} size={24} on={<EyeIcon crossed />} off={<EyeIcon crossed={false} />} />
+          </Pressable>
+        ) : null}
+      </View>
       {error ? (
         <Text accessibilityRole="alert" style={styles.fieldError}>
           {error}
@@ -279,29 +426,40 @@ function BottomTabs({
   onTabSelect: (tab: TabName) => void;
 }) {
   return (
-    <View accessibilityRole="tablist" style={styles.tabBar}>
-      {tabItems.map((item) => (
-        <Pressable
-          key={item.name}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: activeTab === item.name }}
-          onPress={() => onTabSelect(item.name)}
-          style={styles.tabItem}
-        >
-          <Text style={[styles.tabIcon, activeTab === item.name ? styles.tabActive : null]}>
-            {item.icon}
-          </Text>
-          <Text style={[styles.tabLabel, activeTab === item.name ? styles.tabActive : null]}>
-            {item.label}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
+    <SafeAreaView edges={["bottom"]} style={styles.tabArea}>
+      {/* The page fades out above the bar instead of being cut. */}
+      <View pointerEvents="none" style={styles.tabFade} />
+      <View accessibilityRole="tablist" style={styles.tabBar}>
+        {tabItems.map((item) => (
+          <Pressable
+            key={item.name}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === item.name }}
+            onPress={() => onTabSelect(item.name)}
+            style={styles.tabItem}
+          >
+            <Text style={[styles.tabIcon, activeTab === item.name ? styles.tabActive : null]}>
+              {item.icon}
+            </Text>
+            <Text style={[styles.tabLabel, activeTab === item.name ? styles.tabActive : null]}>
+              {item.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </SafeAreaView>
   );
 }
 
 const buttonStyles = StyleSheet.create({
-  primary: { backgroundColor: colors.primary },
+  primary: {
+    backgroundColor: colors.primary,
+    // On a colour, a shadow takes that colour; a grey one looks dirty.
+    shadowColor: colors.primary,
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+  },
   secondary: { backgroundColor: colors.primarySoft },
   quiet: { backgroundColor: "transparent" },
   danger: { backgroundColor: colors.dangerSoft },
@@ -361,11 +519,11 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: colors.surface,
   },
-  header: { paddingTop: spacing.sm, paddingBottom: spacing.xl },
+  header: { gap: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.xl },
   headerTitleRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   backButton: {
-    width: 40,
-    height: 40,
+    width: touchTarget,
+    height: touchTarget,
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center",
@@ -373,6 +531,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.line,
   },
+  backPressed: { backgroundColor: colors.primarySoft },
   backGlyph: { color: colors.ink, fontSize: 30, lineHeight: 34, marginTop: -4 },
   headerText: { flex: 1 },
   headerTitle: { color: colors.ink, fontSize: typography.title, fontWeight: "800", letterSpacing: -0.5 },
@@ -410,7 +569,19 @@ const styles = StyleSheet.create({
   buttonDisabled: { opacity: 0.5 },
   buttonText: { fontSize: typography.body, fontWeight: "700" },
   buttonIcon: { fontSize: 19, fontWeight: "600" },
+  textAction: {
+    minHeight: touchTarget,
+    justifyContent: "center",
+    marginHorizontal: -spacing.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.sm,
+  },
+  textActionPressed: { backgroundColor: colors.primarySoft },
+  textActionLabel: { color: colors.primary, fontSize: typography.label, fontWeight: "700" },
+  textActionDanger: { color: colors.danger },
   chip: {
+    minHeight: touchTarget,
+    justifyContent: "center",
     borderRadius: radii.pill,
     borderWidth: 1,
     borderColor: colors.line,
@@ -423,34 +594,81 @@ const styles = StyleSheet.create({
   chipTextSelected: { color: colors.surface },
   tag: { alignSelf: "flex-start", borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 6 },
   tagText: { fontSize: typography.caption, fontWeight: "700" },
+  quoteMark: { position: "absolute", left: -7 },
   avatar: { alignItems: "center", justifyContent: "center" },
   avatarText: { color: colors.ink, fontSize: typography.label, fontWeight: "800" },
   fieldGroup: { marginBottom: spacing.lg },
+  fieldFocused: { borderColor: colors.primary, boxShadow: `0px 0px 0px 3px ${colors.primaryTint}` },
   fieldInvalid: { borderColor: colors.danger },
+  fieldInvalidFocused: { boxShadow: `0px 0px 0px 3px ${colors.dangerSoft}` },
   fieldError: { color: colors.danger, fontSize: typography.caption, marginTop: spacing.sm },
   fieldLabel: { color: colors.ink, fontSize: typography.label, fontWeight: "700", marginBottom: spacing.sm },
-  field: {
+  fieldBox: {
     minHeight: 50,
+    flexDirection: "row",
+    alignItems: "center",
     borderWidth: 1,
     borderColor: colors.line,
     borderRadius: radii.md,
     backgroundColor: colors.surface,
+  },
+  multilineBox: { alignItems: "stretch" },
+  field: {
+    flex: 1,
+    alignSelf: "stretch",
     paddingHorizontal: spacing.lg,
     color: colors.ink,
     fontSize: typography.body,
   },
+  codeField: {
+    fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }),
+    fontSize: typography.heading,
+    letterSpacing: 6,
+  },
+  eyeButton: { width: 50, height: 48, alignItems: "center", justifyContent: "center" },
+  eye: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
+  // A square with two round corners, turned by 45 degrees and flattened, is an eyelid.
+  eyeLidBox: { position: "absolute", transform: [{ scaleY: 0.72 }] },
+  eyeLid: {
+    width: 16,
+    height: 16,
+    borderWidth: 1.75,
+    borderColor: colors.primary,
+    borderTopLeftRadius: 13,
+    borderBottomRightRadius: 13,
+    transform: [{ rotate: "45deg" }],
+  },
+  eyePupil: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary },
+  eyeSlash: {
+    position: "absolute",
+    width: 24,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: colors.primary,
+    transform: [{ rotate: "45deg" }],
+  },
+  // Separates the line from the eye behind it.
+  eyeSlashGap: { height: 5, backgroundColor: colors.surface },
   multilineField: { minHeight: 96, paddingTop: spacing.md, textAlignVertical: "top" },
+  tabArea: { backgroundColor: colors.surface },
+  tabFade: {
+    position: "absolute",
+    top: -spacing.xl,
+    left: 0,
+    right: 0,
+    height: spacing.xl,
+    backgroundImage: easedGradient(colors.canvas, colors.canvas, 180, [0, 1]),
+  },
   tabBar: {
     flexDirection: "row",
-    justifyContent: "space-around",
-    paddingTop: spacing.md,
-    paddingBottom: spacing.sm,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xs,
     borderTopWidth: 1,
     borderColor: colors.line,
     backgroundColor: colors.surface,
   },
-  tabItem: { alignItems: "center", gap: 2, minWidth: 64, paddingVertical: spacing.xs },
+  tabItem: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center", gap: 2 },
   tabIcon: { fontSize: 20, color: colors.muted },
-  tabLabel: { color: colors.muted, fontSize: 10, fontWeight: "600" },
+  tabLabel: { color: colors.muted, fontSize: typography.caption, fontWeight: "600" },
   tabActive: { color: colors.primary, fontWeight: "800" },
 });

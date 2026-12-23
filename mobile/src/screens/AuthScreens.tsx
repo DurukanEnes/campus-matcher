@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { StyleSheet, Text } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { useAuth } from "../auth/AuthContext";
 import { AuthError, type AuthErrorCode } from "../auth/types";
 import {
@@ -16,7 +16,7 @@ import {
   type LoginInput,
   type RegistrationInput,
 } from "../auth/validation";
-import { Button, Field, Page, PageHeader } from "../components/DesignSystem";
+import { Button, Field, Page, PageHeader, TextAction } from "../components/DesignSystem";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 
@@ -122,10 +122,10 @@ export function RegisterScreen() {
       <Field label="Password" value={form.password} onChangeText={update("password")} placeholder="At least 8 characters" secureTextEntry error={errors.password} />
       <PasswordHint hidden={Boolean(errors.password)} />
       <FormMessage text={formError} />
-      <Button label={submitting ? "Creating account…" : "Continue to verification"} onPress={submit} disabled={submitting} />
-      <Text accessibilityRole="link" style={styles.switch} onPress={() => navigation.navigate("Login")}>
-        Already have an account? Log in
-      </Text>
+      <Button label={submitting ? "Creating account…" : "Continue to verification"} onPress={submit} loading={submitting} />
+      <View style={styles.switch}>
+        <TextAction role="link" label="Already have an account? Log in" onPress={() => navigation.navigate("Login")} />
+      </View>
     </Page>
   );
 }
@@ -171,9 +171,9 @@ export function VerifyEmailScreen() {
       <PageHeader title="Check your inbox" subtitle="One quick step, then you’re in" onBack={() => navigation.goBack()} />
       <Text style={styles.verifyIcon}>✉</Text>
       <Text style={styles.note}>We sent a six-digit verification code to {params.email}.</Text>
-      <Field label="Verification code" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" error={codeError} />
+      <Field label="Verification code" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" code error={codeError} />
       <FormMessage text={info} tone="info" />
-      <Button label={submitting ? "Verifying…" : "Verify and continue"} onPress={verify} disabled={submitting} />
+      <Button label={submitting ? "Verifying…" : "Verify and continue"} onPress={verify} loading={submitting} />
       <Button label="Resend code" variant="quiet" onPress={resend} disabled={submitting} />
     </Page>
   );
@@ -225,19 +225,19 @@ export function LoginScreen() {
       <PageHeader title="Welcome back" subtitle="Pick up where campus left you" onBack={() => navigation.goBack()} />
       <Field label="İTÜ e-mail" value={form.email} onChangeText={update("email")} placeholder="name@itu.edu.tr" keyboardType="email-address" error={errors.email} />
       <Field label="Password" value={form.password} onChangeText={update("password")} placeholder="Your password" secureTextEntry error={errors.password} />
-      <Text accessibilityRole="link" style={styles.forgot} onPress={forgotPassword}>
-        Forgot your password?
-      </Text>
+      <View style={styles.forgot}>
+        <TextAction role="link" label="Forgot your password?" onPress={() => void forgotPassword()} />
+      </View>
       <FormMessage text={info} tone="info" />
       <FormMessage text={formError} />
       {locked ? <Button label="Reset password" variant="secondary" onPress={forgotPassword} /> : null}
       {unverified ? (
         <Button label="Enter verification code" variant="secondary" onPress={() => navigation.navigate("VerifyEmail", unverified)} />
       ) : null}
-      <Button label={submitting ? "Logging in…" : "Log in"} onPress={submit} disabled={submitting} />
-      <Text accessibilityRole="link" style={styles.switch} onPress={() => navigation.navigate("Register")}>
-        New to CampusMatcher? Create an account
-      </Text>
+      <Button label={submitting ? "Logging in…" : "Log in"} onPress={submit} loading={submitting} />
+      <View style={styles.switch}>
+        <TextAction role="link" label="New to CampusMatcher? Create an account" onPress={() => navigation.navigate("Register")} />
+      </View>
       {mode === "demo" ? (
         <Text style={styles.disclaimer}>Demo mode · no server is set up, so try demo@itu.edu.tr / campus123.</Text>
       ) : null}
@@ -279,7 +279,7 @@ export function ForgotPasswordScreen() {
       <Text style={styles.note}>Enter the @itu.edu.tr address of your account. A six-digit code will be sent to it.</Text>
       <Field label="İTÜ e-mail" value={email} onChangeText={setEmail} placeholder="name@itu.edu.tr" keyboardType="email-address" error={emailError} />
       <FormMessage text={formError} />
-      <Button label={submitting ? "Sending…" : "Send reset code"} onPress={submit} disabled={submitting} />
+      <Button label={submitting ? "Sending…" : "Send reset code"} onPress={submit} loading={submitting} />
     </Page>
   );
 }
@@ -336,13 +336,13 @@ export function ResetPasswordScreen() {
     <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Set a new password" subtitle="Use the code from your inbox" onBack={() => navigation.goBack()} />
       <Text style={styles.note}>If {params.email} has an account, we sent a six-digit code to it.</Text>
-      <Field label="Reset code" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" error={errors.code} />
+      <Field label="Reset code" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" code error={errors.code} />
       <Field label="New password" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry error={errors.password} />
       <PasswordHint hidden={Boolean(errors.password)} />
       <Text style={styles.hint}>You’ll be signed out on every device.</Text>
       <FormMessage text={info} tone="info" />
       <FormMessage text={formError} />
-      <Button label={submitting ? "Saving…" : "Set new password"} onPress={submit} disabled={submitting} />
+      <Button label={submitting ? "Saving…" : "Set new password"} onPress={submit} loading={submitting} />
       <Button label="Send a new code" variant="quiet" onPress={resend} disabled={submitting} />
     </Page>
   );
@@ -350,9 +350,9 @@ export function ResetPasswordScreen() {
 
 const styles = StyleSheet.create({
   hint: { color: colors.muted, fontSize: typography.caption, lineHeight: 18, marginTop: -spacing.sm, marginBottom: spacing.lg },
-  forgot: { color: colors.primary, fontSize: typography.label, fontWeight: "600", textAlign: "right", marginTop: -spacing.sm, marginBottom: spacing.lg },
+  forgot: { alignItems: "flex-end", marginTop: -spacing.md, marginBottom: spacing.sm },
   note: { color: colors.muted, fontSize: typography.label, lineHeight: 21, marginBottom: spacing.xl },
-  switch: { color: colors.primary, fontSize: typography.label, fontWeight: "700", textAlign: "center", marginTop: spacing.xl },
+  switch: { alignItems: "center", marginTop: spacing.md },
   verifyIcon: { color: colors.primary, fontSize: 46, marginVertical: spacing.xl },
   disclaimer: { color: colors.muted, fontSize: typography.caption, textAlign: "center", marginTop: spacing.lg },
   message: { borderRadius: radii.md, fontSize: typography.label, marginBottom: spacing.lg, padding: spacing.md },

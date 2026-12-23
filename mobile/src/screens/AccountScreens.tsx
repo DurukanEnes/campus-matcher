@@ -71,7 +71,7 @@ export function DeleteAccountScreen() {
           {formError}
         </Text>
       ) : null}
-      <Button label={deleting ? "Deleting…" : "Delete my account"} onPress={remove} disabled={deleting} />
+      <Button label={deleting ? "Deleting…" : "Delete my account"} onPress={remove} loading={deleting} />
       <Button label="Keep my account" variant="quiet" onPress={() => navigation.goBack()} disabled={deleting} />
     </Page>
   );

@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { useUrgency } from "../components/ActivityCard";
 import { Avatar, Button, Card, Field, Page, PageHeader, Tag } from "../components/DesignSystem";
 import { useJoinActivityApi, type JoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { CURRENT_MEMBER_ID, checkJoinRequest, usePrototypeData } from "../prototype/PrototypeData";
@@ -98,13 +99,14 @@ export default function ActivityDetailScreen() {
         </View>
         <Text style={styles.title}>{activity.venue}</Text>
         <Text style={styles.date}>{activity.date} · {activity.time}</Text>
+        <Urgency activity={activity} />
         <View style={styles.divider} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`View ${activity.host}'s profile`}
           disabled={!canOpenHost}
           onPress={() => navigation.navigate("MemberProfile", { memberId: activity.hostId })}
-          style={styles.hostRow}
+          style={({ pressed }) => [styles.hostRow, pressed ? styles.hostPressed : null]}
         >
           <Avatar initials={activity.initials} size={44} tone="peach" />
           <View style={styles.hostText}>
@@ -141,7 +143,8 @@ export default function ActivityDetailScreen() {
               label={sending ? "Sending…" : "Send join request"}
               icon="↗"
               onPress={() => void request()}
-              disabled={!message.trim() || sending}
+              loading={sending}
+              disabled={!message.trim()}
             />
           </View>
         </>
@@ -172,6 +175,11 @@ export default function ActivityDetailScreen() {
   );
 }
 
+function Urgency({ activity }: { activity: Activity }) {
+  const words = useUrgency(activity);
+  return words ? <Text style={styles.urgency}>{words}</Text> : null;
+}
+
 /** FR-13 with the API: the server has the final word, so a refused request is remembered per post. */
 function apiRequestState(api: JoinActivityApi, activity: Activity): SendRequestResult {
   if (activity.hostId === api.meId) return "own-post";
@@ -198,16 +206,18 @@ const styles = StyleSheet.create({
   sparkle: { color: colors.primary, fontSize: 24 },
   title: { color: colors.ink, fontSize: typography.title, fontWeight: "800", marginTop: spacing.xl },
   date: { color: colors.primary, fontSize: typography.label, fontWeight: "600", marginTop: spacing.sm },
+  urgency: { color: colors.ink, fontSize: typography.label, fontWeight: "700", marginTop: spacing.xs },
   divider: { height: 1, backgroundColor: colors.line, marginVertical: spacing.lg },
-  hostRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  hostRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, margin: -spacing.sm, padding: spacing.sm, borderRadius: radii.md },
+  hostPressed: { backgroundColor: colors.primarySoft },
   hostText: { flex: 1 },
   hostChevron: { color: colors.muted, fontSize: 24 },
   hostName: { color: colors.ink, fontSize: typography.label, fontWeight: "700" },
   hostSubtitle: { color: colors.muted, fontSize: typography.caption, marginTop: spacing.xs },
   sectionLabel: { color: colors.primary, fontSize: typography.caption, fontWeight: "800", letterSpacing: 1.3, marginTop: spacing.xl },
   note: { color: colors.ink, fontSize: typography.body, lineHeight: 23, marginTop: spacing.sm },
-  messageHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  optional: { color: colors.muted, fontSize: 10, marginTop: spacing.xl },
+  messageHeader: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" },
+  optional: { color: colors.muted, fontSize: typography.caption, marginTop: spacing.xl },
   messageCard: { marginTop: spacing.md },
   messageLabel: { color: colors.muted, fontSize: typography.caption },
   actions: { gap: spacing.sm, marginTop: spacing.lg },

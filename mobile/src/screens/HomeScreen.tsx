@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   defaultActivityService,
   toActivityApiError,
@@ -9,11 +9,13 @@ import {
   type ActivityService,
 } from "../activities/activityService";
 import ActivityCard from "../components/ActivityCard";
-import { Avatar, BrandMark, Button, Page, SectionTitle, Tag } from "../components/DesignSystem";
+import { Avatar, BrandMark, Button, Page, SectionTitle, Tag, TextAction } from "../components/DesignSystem";
+import { SkeletonCard, Stage } from "../components/motion";
 import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { fromOwnActivity, initialsOf } from "../joinActivity/joinActivityService";
 import { usePrototypeData, type Activity } from "../prototype/PrototypeData";
-import { colors, radii, spacing, typography } from "../theme/tokens";
+import { easedGradient } from "../theme/gradients";
+import { colors, radii, spacing, touchTarget, typography } from "../theme/tokens";
 import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
 
@@ -105,9 +107,10 @@ export default function HomeScreen({ now = () => new Date(), activityService = d
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Open profile"
+          hitSlop={spacing.sm}
           onPress={() => navigation.navigate("Profile")}
         >
-          <Avatar initials={owner ? initialsOf(owner.name) : "EO"} size={42} />
+          <Avatar initials={owner ? initialsOf(owner.name) : "EO"} size={touchTarget} />
         </Pressable>
       </View>
 
@@ -119,7 +122,7 @@ export default function HomeScreen({ now = () => new Date(), activityService = d
         </Text>
       </View>
 
-      <View style={styles.hero}>
+      <Stage order={0} style={styles.hero}>
         <View style={styles.heroDecoration} />
         <Text style={styles.heroEyebrow}>YOUR CAMPUS, YOUR RHYTHM</Text>
         <Text style={styles.heroTitle}>Good things happen{`\n`}when we show up.</Text>
@@ -137,7 +140,7 @@ export default function HomeScreen({ now = () => new Date(), activityService = d
             accessibilityRole="button"
             accessibilityLabel="Add Activity"
             onPress={() => navigation.navigate("CreateActivity")}
-            style={styles.addButton}
+            style={({ pressed }) => [styles.addButton, pressed ? styles.pressed : null]}
           >
             <Text style={styles.addGlyph}>＋</Text>
           </Pressable>
@@ -145,23 +148,18 @@ export default function HomeScreen({ now = () => new Date(), activityService = d
         <View style={styles.heroStamp}>
           <Text style={styles.stampText}>BE{`\n`}THERE</Text>
         </View>
-      </View>
+      </Stage>
 
       <SectionTitle
         title="Your next little plan"
         action={
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => navigation.navigate("CreateActivity")}
-          >
-            <Text style={styles.textLink}>＋ Add one</Text>
-          </Pressable>
+          <TextAction label="＋ Add one" onPress={() => navigation.navigate("CreateActivity")} />
         }
       />
       {owner && ownPosts.status === "loading" && !ownPosts.items.length ? (
         <View style={styles.loading}>
-          <ActivityIndicator color={colors.primary} />
           <Text style={styles.emptyCopy}>Loading your plans…</Text>
+          <SkeletonCard />
         </View>
       ) : owner && ownPosts.status === "error" ? (
         <View style={styles.emptyCard}>
@@ -187,18 +185,13 @@ export default function HomeScreen({ now = () => new Date(), activityService = d
       <SectionTitle
         title="A little heads-up"
         action={
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => navigation.navigate("Requests")}
-          >
-            <Text style={styles.textLink}>See all</Text>
-          </Pressable>
+          <TextAction label="See all" onPress={() => navigation.navigate("Requests")} />
         }
       />
       <Pressable
         accessibilityRole="button"
         onPress={() => navigation.navigate("Requests")}
-        style={styles.requestCard}
+        style={({ pressed }) => [styles.requestCard, pressed ? styles.pressed : null]}
       >
         <View style={styles.requestIcon}><Text style={styles.requestGlyph}>♡</Text></View>
         <View style={styles.requestText}>
@@ -232,22 +225,22 @@ const styles = StyleSheet.create({
   overline: { color: colors.primary, fontSize: typography.caption, fontWeight: "800", letterSpacing: 1.5 },
   headline: { color: colors.ink, fontSize: typography.display, lineHeight: 39, fontWeight: "800", letterSpacing: -1.2, marginTop: spacing.md },
   intro: { color: colors.muted, fontSize: typography.body, lineHeight: 22, marginTop: spacing.md },
-  hero: { minHeight: 235, borderRadius: radii.lg, padding: spacing.xl, overflow: "hidden", backgroundColor: colors.primary },
-  heroDecoration: { position: "absolute", width: 178, height: 178, right: -54, top: -62, borderRadius: 90, backgroundColor: "#2A815E" },
+  hero: { minHeight: 235, borderRadius: radii.lg, padding: spacing.xl, overflow: "hidden", backgroundColor: colors.primary, backgroundImage: easedGradient(colors.primary, colors.primaryDark) },
+  heroDecoration: { position: "absolute", width: 178, height: 178, right: -54, top: -62, borderRadius: 90, backgroundColor: colors.primaryMid },
   heroEyebrow: { color: colors.lime, fontSize: typography.caption, fontWeight: "800", letterSpacing: 1.5 },
   heroTitle: { color: colors.surface, fontSize: 24, lineHeight: 29, fontWeight: "800", letterSpacing: -0.5, marginTop: spacing.md },
-  heroCopy: { maxWidth: 235, color: "#D8E9DF", fontSize: typography.label, lineHeight: 19, marginTop: spacing.sm },
+  heroCopy: { maxWidth: 235, color: colors.onPrimaryMuted, fontSize: typography.label, lineHeight: 19, marginTop: spacing.sm },
   heroActions: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.lg },
-  addButton: { width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.lime },
+  addButton: { width: 50, height: 50, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.lime },
   addGlyph: { color: colors.primaryDark, fontSize: 26, lineHeight: 30, fontWeight: "500" },
-  heroStamp: { position: "absolute", right: 24, bottom: 34, width: 61, height: 61, borderWidth: 1, borderColor: "#74A78B", borderRadius: 31, alignItems: "center", justifyContent: "center", transform: [{ rotate: "12deg" }] },
-  stampText: { color: colors.lime, fontSize: 10, lineHeight: 11, letterSpacing: 1, fontWeight: "800", textAlign: "center" },
-  textLink: { color: colors.primary, fontSize: typography.label, fontWeight: "700" },
+  heroStamp: { position: "absolute", right: 24, bottom: 34, width: 68, height: 68, borderWidth: 1, borderColor: colors.primaryLine, borderRadius: 34, alignItems: "center", justifyContent: "center", transform: [{ rotate: "12deg" }] },
+  stampText: { color: colors.lime, fontSize: typography.caption, lineHeight: 14, letterSpacing: 0.6, fontWeight: "800", textAlign: "center" },
+  pressed: { opacity: 0.82, transform: [{ scale: 0.99 }] },
   emptyCard: { gap: spacing.md, borderRadius: radii.lg, padding: spacing.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
   emptyTitle: { color: colors.ink, fontSize: typography.heading, fontWeight: "700" },
   emptyCopy: { color: colors.muted, fontSize: typography.label, lineHeight: 20 },
   errorText: { color: colors.danger, fontSize: typography.label, lineHeight: 20 },
-  loading: { alignItems: "center", gap: spacing.md, paddingVertical: spacing.xl },
+  loading: { gap: spacing.md },
   requestCard: { flexDirection: "row", alignItems: "center", gap: spacing.md, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, padding: spacing.lg },
   requestIcon: { width: 42, height: 42, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.peach },
   requestGlyph: { color: colors.ink, fontSize: 21 },
