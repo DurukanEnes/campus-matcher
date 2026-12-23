@@ -306,7 +306,7 @@ describe("join requests (FR-13)", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: /Send join request/ }));
 
-    expect(await screen.findByText("This plan is already matched")).toBeTruthy();
+    expect(await screen.findByText("This plan is no longer open")).toBeTruthy();
   });
 
   test("a network error keeps the message so it can be sent again", async () => {
@@ -656,7 +656,7 @@ describe("changing plans (FR-26, FR-27, US-17)", () => {
     mockParams = { tab: "Sent", activityId: "11" };
     await renderAs(ECE, service, <><RequestsScreen /><ActivityDetailScreen /></>);
     await screen.findByText("You’re matched for this plan.");
-    expect(screen.getByText("This plan is already matched")).toBeTruthy();
+    expect(screen.getByText("This plan is no longer open")).toBeTruthy();
 
     await fireEvent.press(screen.getByRole("button", { name: "Cancel match" }));
     expect(alertSpy.mock.calls.at(-1)?.[1]).toBe("Ada Demir is told, and the plan is open for others again.");

@@ -136,6 +136,16 @@ def check_code_limit(db: Session, email: str, now: datetime) -> None:
         raise CodeRateLimited(recent[-MAX_CODES_PER_HOUR] + timedelta(hours=1) - now)
 
 
+def _has_usable_code(db: Session, email: str, now: datetime) -> bool:
+    latest = _latest_code(db, email)
+    return (
+        latest is not None
+        and latest.verified_at is None
+        and latest.attempts_count < MAX_WRONG_ATTEMPTS
+        and now < _aware(latest.expires_at)
+    )
+
+
 def send_code(db: Session, email: str, now: datetime, send=None) -> None:
     """Stores a new code and e-mails it with `send` (the verification e-mail by
     default). The code is saved only if the e-mail was accepted, so a failed
@@ -188,8 +198,9 @@ def register(
     returns the normalized address.
 
     A second registration for an address that was never verified replaces the
-    password and name, and sends a new code unless one was sent within the last
-    minute. Only whoever knows that password can verify the address.
+    password and name, and sends a new code unless the limits forbid it and the
+    last code still works; without a working code it raises CodeRateLimited. Only
+    whoever knows that password can verify the address.
     """
     now = now or datetime.now(UTC)
     email = check_email(email)
@@ -233,7 +244,9 @@ def register(
     try:
         check_code_limit(db, email, now)
     except CodeRateLimited:
-        return email  # the code sent a moment ago is still valid
+        if _has_usable_code(db, email, now):
+            return email  # the code that was already sent still works
+        raise
     send_code(db, email, now)
     return email
 

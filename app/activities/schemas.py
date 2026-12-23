@@ -13,6 +13,13 @@ def _clean_note(value: str | None) -> str | None:
     return value.strip() or None
 
 
+def _local_time(value: time | None) -> time | None:
+    """All times are Istanbul time; one with a UTC offset cannot be compared with them."""
+    if value is not None and value.tzinfo is not None:
+        raise ValueError("Send the time without a UTC offset, e.g. 19:00.")
+    return value
+
+
 class ActivityCreate(BaseModel):
     category: str = Field(min_length=1, max_length=100)
     venue_id: int
@@ -22,6 +29,7 @@ class ActivityCreate(BaseModel):
     note: str | None = Field(default=None, max_length=NOTE_MAX_LENGTH)
 
     _strip_note = field_validator("note")(_clean_note)
+    _check_times = field_validator("start_time", "end_time")(_local_time)
 
 
 class ActivityUpdate(BaseModel):
@@ -35,6 +43,7 @@ class ActivityUpdate(BaseModel):
     note: str | None = Field(default=None, max_length=NOTE_MAX_LENGTH)
 
     _strip_note = field_validator("note")(_clean_note)
+    _check_times = field_validator("start_time", "end_time")(_local_time)
 
     @model_validator(mode="after")
     def _something_to_change(self) -> "ActivityUpdate":

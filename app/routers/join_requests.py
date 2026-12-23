@@ -128,6 +128,10 @@ def _load_activity_details(db: Session, activity: ActivityPost) -> RequestActivi
     return _activity_details(activity, category, venue, owner_name)
 
 
+def _has_ended(activity: ActivityPost) -> bool:
+    return _now() >= datetime.combine(activity.planned_date, activity.end_time, tzinfo=ISTANBUL)
+
+
 def _response(request: JoinRequest, chat_id: int | None, activity: RequestActivityDetails,
               match_id: int | None = None) -> JoinRequestResponse:
     return JoinRequestResponse(
@@ -266,7 +270,7 @@ def create_join_request(
         )
     # The feed hides a post once its window has ended (FR-10); an app that still shows it
     # must not be able to join it either.
-    if _now() >= datetime.combine(activity.planned_date, activity.end_time, tzinfo=ISTANBUL):
+    if _has_ended(activity):
         raise _error(
             status.HTTP_409_CONFLICT,
             "ACTIVITY_NOT_OPEN",
@@ -383,6 +387,62 @@ def cancel_match(match_id: int, current_user: CurrentUser, db: DbSession) -> Res
     return Response(status_code=204)
 
 
+def _incoming_response(
+    request: JoinRequest,
+    profile: UserProfile | None,
+    chat_id: int | None,
+    match_id: int | None,
+    activity: RequestActivityDetails,
+) -> IncomingJoinRequestResponse:
+    return IncomingJoinRequestResponse(
+        id=request.id,
+        activity_id=request.activity_id,
+        requester_id=request.requester_id,
+        request_message=request.request_message,
+        status=request.status,
+        created_at=request.created_at,
+        responded_at=request.responded_at,
+        chat_id=chat_id,
+        match_id=match_id,
+        activity=activity,
+        requester_profile=RequesterProfileResponse(
+            full_name=profile.full_name if profile else None,
+            faculty=profile.faculty if profile else None,
+            department=profile.department if profile else None,
+        ),
+    )
+
+
+@router.get("/requests/incoming", response_model=list[IncomingJoinRequestResponse], responses=_errors)
+def get_all_incoming_requests(current_user: CurrentUser, db: DbSession) -> list[IncomingJoinRequestResponse]:
+    """The requests for every post of the member in one answer (FR-14): posts by date and
+    start time as in GET /activities/mine, and the newest request of a post first."""
+    owner = current_user.display_name
+    rows = db.execute(
+        select(JoinRequest, UserProfile, Chat.id, Match.id, ActivityPost, Category.name, Venue.name)
+        .join(ActivityPost, ActivityPost.id == JoinRequest.activity_id)
+        .join(Category, Category.id == ActivityPost.category_id)
+        .join(Venue, Venue.id == ActivityPost.venue_id)
+        .outerjoin(UserProfile, UserProfile.user_id == JoinRequest.requester_id)
+        .outerjoin(Chat, Chat.join_request_id == JoinRequest.id)
+        .outerjoin(Match, Match.join_request_id == JoinRequest.id)
+        .where(ActivityPost.owner_id == current_user.id)
+        .order_by(
+            ActivityPost.planned_date,
+            ActivityPost.start_time,
+            ActivityPost.id,
+            JoinRequest.created_at.desc(),
+            JoinRequest.id.desc(),
+        )
+    ).all()
+    return [
+        _incoming_response(
+            request, profile, chat_id, match_id, _activity_details(activity, category, venue, owner)
+        )
+        for request, profile, chat_id, match_id, activity, category, venue in rows
+    ]
+
+
 @router.get(
     "/activities/{activity_id}/requests",
     response_model=list[IncomingJoinRequestResponse],
@@ -415,23 +475,7 @@ def get_incoming_requests(
     ).all()
 
     return [
-        IncomingJoinRequestResponse(
-            id=request.id,
-            activity_id=request.activity_id,
-            requester_id=request.requester_id,
-            request_message=request.request_message,
-            status=request.status,
-            created_at=request.created_at,
-            responded_at=request.responded_at,
-            chat_id=chat_id,
-            match_id=match_id,
-            activity=activity_details,
-            requester_profile=RequesterProfileResponse(
-                full_name=profile.full_name if profile else None,
-                faculty=profile.faculty if profile else None,
-                department=profile.department if profile else None,
-            ),
-        )
+        _incoming_response(request, profile, chat_id, match_id, activity_details)
         for request, profile, chat_id, match_id in rows
     ]
 
@@ -447,6 +491,13 @@ def accept_join_request(
     db: DbSession,
 ) -> AcceptedJoinRequestResponse:
     request, activity = _load_pending_request_for_owner(request_id, current_user, db)
+    # A match for a plan that is over helps nobody and could not be cancelled (FR-27).
+    if _has_ended(activity):
+        raise _error(
+            status.HTTP_409_CONFLICT,
+            "ACTIVITY_NOT_OPEN",
+            "This activity has already ended.",
+        )
     now = _now()
 
     # Lock every pending request only after the activity lock. The selected

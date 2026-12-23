@@ -42,6 +42,21 @@ def cancel_locked(db: Session, post: ActivityPost, match: Match, actor_id: int,
     return recipient, data
 
 
+def cancel_or_clear(db: Session, post: ActivityPost, match: Match, actor_id: int) -> tuple[int, dict[str, str]] | None:
+    """For deletions and suspensions, which must not fail: cancels the match at any time. A
+    match whose request is no longer accepted is only removed, and None is returned: the
+    other member already knows. The caller holds the post lock and commits."""
+    try:
+        return cancel_locked(db, post, match, actor_id, enforce_start=False)
+    except MatchError as exc:
+        if exc.code != "MATCH_NOT_ACTIVE":
+            raise
+        db.delete(match)
+        if post.status == "MATCHED":
+            post.status = "OPEN"
+        return None
+
+
 def notify_cancelled(db: Session, recipient: int, data: dict[str, str]) -> None:
     try:
         send_to_user(db, recipient, NotificationPayload(

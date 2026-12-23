@@ -237,10 +237,7 @@ def delete_post(db: Session, owner: User, post_id: int) -> None:
     notice = None
     match = db.scalar(select(Match).where(Match.activity_id == post.id).with_for_update())
     if match is not None:
-        try:
-            notice = matches.cancel_locked(db, post, match, owner.id, enforce_start=False)
-        except matches.MatchError as exc:
-            raise ActivityError(exc.status_code, exc.code, exc.message) from exc
+        notice = matches.cancel_or_clear(db, post, match, owner.id)
         db.flush()
     db.delete(post)
     db.commit()

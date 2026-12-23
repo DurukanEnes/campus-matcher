@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useChat, useChatApi, type ChatApi } from "../chat/ChatContext";
 import { chatState, firstMessage, formatClock, validateMessage } from "../chat/chatRules";
 import { ChatConnection, type ChatView } from "../chat/chatService";
@@ -28,8 +28,10 @@ type Bubble = { key: string; text: string; mine: boolean; time: string };
 export default function ChatScreen({ now = () => new Date() }: { now?: () => Date }) {
   const chatApi = useChatApi();
   const joinApi = useJoinActivityApi();
+  const { params } = useRoute<ChatRoute>();
+  // The key: a notification can open another chat on this screen, and a draft must not follow it there.
   // WBS-6.2b: with the API the chat uses the chat service; in demo mode it keeps the demo messages.
-  if (chatApi && joinApi) return <ApiChat chatApi={chatApi} joinApi={joinApi} />;
+  if (chatApi && joinApi) return <ApiChat key={params.requestId} chatApi={chatApi} joinApi={joinApi} />;
   return <DemoChat now={now} />;
 }
 
@@ -48,7 +50,12 @@ function useChatConnection({ service, meId }: ChatApi, chatId: string | undefine
     connection.current = chat;
     setView(initialView);
     chat.start();
+    const appState = AppState.addEventListener("change", (state) => {
+      if (state === "background") chat.pause();
+      else if (state === "active") chat.resume();
+    });
     return () => {
+      appState.remove();
       chat.stop();
       connection.current = null;
     };
@@ -128,7 +135,16 @@ function ApiChat({ chatApi, joinApi }: { chatApi: ChatApi; joinApi: JoinActivity
       </View>
     );
   } else if (!loading && !view.canWrite) {
-    footer = <ReadOnlyNotice text={readOnlyCopy(request)} />;
+    footer = (
+      <>
+        {view.error ? (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {view.error}
+          </Text>
+        ) : null}
+        <ReadOnlyNotice text={readOnlyCopy(request)} />
+      </>
+    );
   } else if (!loading) {
     footer = (
       <Composer

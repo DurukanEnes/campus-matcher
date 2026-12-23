@@ -210,6 +210,7 @@ describe("the request inbox when one post fails", () => {
   const openInbox = async (failure: unknown) => {
     const service: JoinActivityService = {
       ...createJoinActivityService({} as never),
+      getInbox: jest.fn(async () => null), // a server that is asked post by post
       getMyActivities: jest.fn(async () => [post(11), post(12)] as never),
       getBlockedMemberIds: jest.fn(async () => []),
       getIncomingRequests: jest.fn(async (id: number) => {
@@ -251,6 +252,7 @@ describe("lists stay up to date", () => {
   });
   const fakeService = (): jest.Mocked<JoinActivityService> => ({
     ...createJoinActivityService({} as never),
+    getInbox: jest.fn(async () => null), // a server that is asked post by post
     getFeed: jest.fn(async () => ({ items: [post(11, "Gym A")], nextCursor: null, hasMore: false })),
     getMyActivities: jest.fn(async () => [ownPost] as never),
     getBlockedMemberIds: jest.fn(async () => []),

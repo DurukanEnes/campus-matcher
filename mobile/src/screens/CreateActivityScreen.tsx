@@ -14,6 +14,7 @@ import {
 import {
   dateLabel,
   formatTime,
+  NOTE_MAX_LENGTH,
   parseTime,
   periodOf,
   upcomingDates,
@@ -281,7 +282,7 @@ export default function CreateActivityScreen({
   const timePreview = start || end ? `${displayTime(start) || "--:--"}–${displayTime(end) || "--:--"}` : "Add a time";
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title={title} subtitle={subtitle} onBack={() => navigation.goBack()} />
       <Text style={styles.step}>01  /  YOUR ACTIVITY</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
@@ -329,7 +330,7 @@ export default function CreateActivityScreen({
         </View>
       </View>
       <Text style={styles.helper}>Use the 24-hour format. An activity ends by 23:59 of its day.</Text>
-      <Field label="A note for your campus buddy" value={note} onChangeText={setNote} placeholder="What are you planning to do? (optional)" multiline />
+      <Field label="A note for your campus buddy" value={note} onChangeText={setNote} placeholder="What are you planning to do? (optional)" multiline maxLength={NOTE_MAX_LENGTH} />
 
       <Card style={styles.preview}>
         <View style={styles.previewTop}>

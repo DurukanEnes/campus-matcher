@@ -7,6 +7,7 @@ Connection flow:
     1. The client connects. The URL carries no token.
     2. Within AUTH_TIMEOUT_SECONDS the client sends {"type": "auth", "token": "<access JWT>"}.
     3. The server answers {"type": "auth_ok"}, or closes the socket with a code below.
+       In a read-only chat {"type": "chat_read_only"} follows at once.
     4. The client sends {"type": "message", "client_message_id": "<unique per message>",
        "content": "..."}. The client keeps every message until it gets the `ack`,
        and after a reconnect it resends the unacknowledged ones with the same
@@ -85,6 +86,13 @@ class SendMessageFrame(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("Message must not be empty.")
+        return value
+
+    @field_validator("client_message_id", "content")
+    @classmethod
+    def no_nul_character(cls, value: str) -> str:
+        if "\x00" in value:  # PostgreSQL cannot store it
+            raise ValueError("Text must not contain NUL characters.")
         return value
 
 

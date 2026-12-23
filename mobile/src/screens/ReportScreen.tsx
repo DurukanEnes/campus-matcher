@@ -36,7 +36,7 @@ function DemoReportScreen() {
 
   if (!member || member.id === CURRENT_MEMBER_ID) {
     return (
-      <Page showTabs={false}>
+      <Page showTabs={false} avoidKeyboard>
         <PageHeader title="Let us know" subtitle="Reports are private" onBack={() => navigation.goBack()} />
         <Card style={styles.missing}>
           <Text style={styles.missingTitle}>
@@ -65,7 +65,7 @@ function DemoReportScreen() {
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Let us know" subtitle="Reports are private" onBack={() => navigation.goBack()} />
       <View style={styles.target}>
         <Text style={styles.targetLabel}>{activity ? "REPORTING AN ACTIVITY" : "REPORTING A MEMBER"}</Text>
@@ -131,7 +131,7 @@ function ApiReportScreen({ api }: { api: ModerationApi }) {
 
   if ((!memberId && !activityId) || isMe) {
     return (
-      <Page showTabs={false}>
+      <Page showTabs={false} avoidKeyboard>
         <PageHeader title="Let us know" subtitle="Reports are private" onBack={() => navigation.goBack()} />
         <Card style={styles.missing}>
           <Text style={styles.missingTitle}>{isMe ? "You can’t report yourself" : "Choose who to report"}</Text>
@@ -160,7 +160,7 @@ function ApiReportScreen({ api }: { api: ModerationApi }) {
   };
 
   return (
-    <Page showTabs={false}>
+    <Page showTabs={false} avoidKeyboard>
       <PageHeader title="Let us know" subtitle="Reports are private" onBack={() => navigation.goBack()} />
       <View style={styles.target}>
         <Text style={styles.targetLabel}>{activityId ? "REPORTING AN ACTIVITY" : "REPORTING A MEMBER"}</Text>

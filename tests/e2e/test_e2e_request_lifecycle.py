@@ -27,6 +27,7 @@ def test_pending_chat_rejection_new_request_and_withdrawal(api, db, signup, venu
         assert member.chat_status(first["chat_id"]).json()["can_write"] is False
         assert member.history(first["chat_id"]) == ["First try", "Which hour?"]
     with mert.chat(first["chat_id"]) as requester_ws:
+        assert requester_ws.receive() == {"type": "chat_read_only"}
         assert requester_ws.say("m-1", "Hello?")["code"] == "CHAT_READ_ONLY"
     assert error_code(zeynep.post(f"/requests/{first['id']}/accept")) == "REQUEST_NOT_PENDING"
 

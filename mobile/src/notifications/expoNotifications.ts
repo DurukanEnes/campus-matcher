@@ -61,10 +61,26 @@ export const expoPushDeps: PushRegistrationDeps = {
 const dataOf = (response: Notifications.NotificationResponse | null | undefined) =>
   response?.notification.request.content.data ?? undefined;
 
+/** Expo keeps the last tap, so signing in again would open it once more. */
+function forgetTap() {
+  try {
+    Notifications.clearLastNotificationResponse();
+  } catch {
+    // Not available on this platform; the tap itself must still open its screen.
+  }
+}
+
 export const expoNotificationSource: NotificationSource = {
-  getInitialData: async () => dataOf(await Notifications.getLastNotificationResponseAsync()),
+  getInitialData: async () => {
+    const data = dataOf(await Notifications.getLastNotificationResponseAsync());
+    forgetTap();
+    return data;
+  },
   subscribe: (onTap) => {
-    const subscription = Notifications.addNotificationResponseReceivedListener((response) => onTap(dataOf(response)));
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      forgetTap();
+      onTap(dataOf(response));
+    });
     return () => subscription.remove();
   },
 };
