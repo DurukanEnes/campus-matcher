@@ -411,7 +411,7 @@ describe("admin review (US-14, FR-22, FR-23)", () => {
     expect(screen.getAllByText("Activity post · Ayazağa Campus Gym").length).toBeGreaterThan(0);
     expect(screen.getByText("Reported member: Ada Demir")).toBeTruthy();
     expect(screen.getByText("Reported by Ece Yılmaz · Today")).toBeTruthy();
-    expect(screen.getByText("“Fake post.”")).toBeTruthy();
+    expect(screen.getByText("Fake post.”")).toBeTruthy();
   });
 
   test("suspending a reported member resolves the report", async () => {
@@ -497,7 +497,7 @@ describe("admin review (US-14, FR-22, FR-23)", () => {
     expect(await screen.findByText("Saved when the report was sent")).toBeTruthy();
     expect(screen.getByText("Gym · Ayazağa Campus Gym")).toBeTruthy();
     expect(screen.getByText("08.12.2026 · 18:30–19:30")).toBeTruthy();
-    expect(screen.getByText("“Leg day.”")).toBeTruthy();
+    expect(screen.getByText("Leg day.”")).toBeTruthy();
     expect(screen.getByText("Ada Demir · Computer Engineering")).toBeTruthy();
     expect(screen.getByText("Interests: Gym")).toBeTruthy();
     expect(screen.getByText(/^Ece Yılmaz · .*: Hi, is the gym plan still on\?$/)).toBeTruthy();

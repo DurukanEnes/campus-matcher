@@ -115,12 +115,12 @@ describe("blocking (US-12, FR-20)", () => {
       </PrototypeProvider>,
     );
 
-    expect(screen.getByText("“Hi! I have a free hour after class. Mind if I join?”")).toBeTruthy();
+    expect(screen.getByText("Hi! I have a free hour after class. Mind if I join?”")).toBeTruthy();
 
     await fireEvent.press(screen.getByRole("button", { name: "Block Deniz Aydın" }));
     await pressAlertButton("Block");
 
-    expect(screen.queryByText("“Hi! I have a free hour after class. Mind if I join?”")).toBeNull();
+    expect(screen.queryByText("Hi! I have a free hour after class. Mind if I join?”")).toBeNull();
     expect(screen.getByText("Selin Yıldız")).toBeTruthy();
   });
 
@@ -165,7 +165,7 @@ describe("reporting (US-13, FR-21)", () => {
 
     expect(screen.getByText("Harassment · Just now")).toBeTruthy();
     expect(screen.getByText("Reported by Erinç Özarı · Just now")).toBeTruthy();
-    expect(screen.getByText("“Rude message in a request.”")).toBeTruthy();
+    expect(screen.getByText("Rude message in a request.”")).toBeTruthy();
   });
 
   test("a post report names the post and its host", async () => {

@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { urgencyWords } from "../activities/urgency";
 import type { Activity } from "../prototype/PrototypeData";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 import { Avatar, Tag } from "./DesignSystem";
@@ -15,6 +17,18 @@ const categoryGlyph = {
   Cafeteria: "✳",
 } as const;
 
+/** "Starts in 40 min" for a plan of today, kept up to date while it is on screen. */
+export function useUrgency(activity: Pick<Activity, "date" | "time"> | undefined): string | null {
+  const [now, setNow] = useState(() => new Date());
+  const today = activity?.date === "Today";
+  useEffect(() => {
+    if (!today) return;
+    const timer = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(timer);
+  }, [today]);
+  return activity ? urgencyWords(activity.date, activity.time, now) : null;
+}
+
 export default function ActivityCard({
   activity,
   onPress,
@@ -22,10 +36,13 @@ export default function ActivityCard({
   activity: Activity;
   onPress: () => void;
 }) {
+  const urgency = useUrgency(activity);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${activity.category} at ${activity.venue}, ${activity.date} ${activity.time}`}
+      accessibilityValue={urgency ? { text: urgency } : undefined}
+      needsOffscreenAlphaCompositing
       onPress={onPress}
       style={({ pressed }) => [styles.card, pressed ? styles.pressed : null]}
     >
@@ -37,22 +54,23 @@ export default function ActivityCard({
           <Text style={styles.category}>{activity.category}</Text>
           <Text style={styles.venue}>{activity.venue}</Text>
         </View>
+        {activity.status === "matched" ? <Tag label="MATCHED" tone="peach" /> : null}
         <Text style={styles.arrow}>›</Text>
       </View>
       <Text style={styles.note} numberOfLines={2}>{activity.note}</Text>
       <View style={styles.bottomRow}>
         <View style={styles.meta}>
           <Text style={styles.metaGlyph}>◷</Text>
-          <Text style={styles.metaText}>{activity.date} · {activity.time}</Text>
+          <View style={styles.when}>
+            <Text style={styles.metaText}>{activity.date} · {activity.time}</Text>
+            {urgency ? <Text style={styles.urgency}>{urgency}</Text> : null}
+          </View>
         </View>
         <View style={styles.host}>
           <Avatar initials={activity.initials} size={28} tone={categoryTone[activity.category]} />
           <Text style={styles.hostName}>{activity.host}</Text>
         </View>
       </View>
-      {activity.status === "matched" ? (
-        <View style={styles.matchedTag}><Tag label="MATCHED" tone="peach" /></View>
-      ) : null}
     </Pressable>
   );
 }
@@ -72,7 +90,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     marginBottom: spacing.md,
   },
-  pressed: { opacity: 0.82 },
+  pressed: { opacity: 0.82, transform: [{ scale: 0.99 }] },
   topRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   glyphWrap: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   glyph: { color: colors.ink, fontSize: 22, fontWeight: "700" },
@@ -93,8 +111,9 @@ const styles = StyleSheet.create({
   },
   meta: { flexDirection: "row", alignItems: "center", gap: spacing.xs, flexShrink: 1 },
   metaGlyph: { color: colors.primary, fontSize: 15 },
-  metaText: { color: colors.muted, fontSize: typography.caption, flexShrink: 1 },
+  when: { flexShrink: 1, gap: 2 },
+  urgency: { color: colors.primary, fontSize: typography.caption, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  metaText: { color: colors.muted, fontVariant: ["tabular-nums"], fontSize: typography.caption, flexShrink: 1 },
   host: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   hostName: { color: colors.ink, fontSize: typography.caption, fontWeight: "600" },
-  matchedTag: { position: "absolute", right: spacing.lg, top: spacing.xxl + spacing.md },
 });

@@ -280,7 +280,7 @@ describe("join requests (FR-13)", () => {
 
     expect(service.sendJoinRequest).toHaveBeenCalledWith(11, "  Can I join you?  ");
     expect(mockNavigate).toHaveBeenCalledWith("Requests", { tab: "Sent" });
-    expect(await screen.findByText("“Can I join you?”")).toBeTruthy();
+    expect(await screen.findByText("Can I join you?”")).toBeTruthy();
     expect(screen.getByText("To Ada Demir")).toBeTruthy();
     // The detail now says the request is on its way.
     expect(screen.getByText("Request sent")).toBeTruthy();
@@ -321,7 +321,7 @@ describe("join requests (FR-13)", () => {
     expect(await screen.findByText("Can’t reach CampusMatcher. Check your connection and try again.")).toBeTruthy();
     expect(screen.getByLabelText("Message").props.value).toBe("Hi Ada!");
     await fireEvent.press(screen.getByRole("button", { name: /Send join request/ }));
-    expect(await screen.findByText("“Hi Ada!”")).toBeTruthy();
+    expect(await screen.findByText("Hi Ada!”")).toBeTruthy();
   });
 
   test("the member's own post opens from their post list", async () => {
@@ -355,7 +355,7 @@ describe("sent requests and changed statuses", () => {
     mockParams = { tab: "Sent" };
     await renderAs(ECE, backend.serviceFor(ECE.id), <RequestsScreen />);
 
-    expect(await screen.findByText("“Hi Ada!”")).toBeTruthy();
+    expect(await screen.findByText("Hi Ada!”")).toBeTruthy();
     expect(screen.getByText("ACCEPTED")).toBeTruthy();
     // The matched post is no longer in the feed; its details come with the request.
     expect(screen.getByText("Gym · Ayazağa Campus Gym")).toBeTruthy();
@@ -384,7 +384,7 @@ describe("sent requests and changed statuses", () => {
     await renderAs(ECE, service, <RequestsScreen />);
 
     await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("“Hi Ada!”")).toBeTruthy();
+    expect(await screen.findByText("Hi Ada!”")).toBeTruthy();
   });
 
   test("a cancelled match doesn't crash the owner's inbox", async () => {
@@ -451,7 +451,7 @@ describe("opening the activity chat (WBS-6.2b)", () => {
     mockParams = { tab: "Sent" };
     await renderAs(ECE, backend.serviceFor(ECE.id), <RequestsScreen />);
 
-    expect(await screen.findByText("“Hi Ada!”")).toBeTruthy();
+    expect(await screen.findByText("Hi Ada!”")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open activity chat" })).toBeNull();
   });
 });
@@ -471,7 +471,7 @@ describe("request inbox (FR-14, FR-15)", () => {
 
     expect(await screen.findByText("Ece Yılmaz")).toBeTruthy();
     expect(screen.getByText("Architecture · İTÜ member")).toBeTruthy();
-    expect(screen.getByText("“Hi! Mind if I join?”")).toBeTruthy();
+    expect(screen.getByText("Hi! Mind if I join?”")).toBeTruthy();
     expect(screen.getByText("Mert Kaya")).toBeTruthy();
     expect(screen.getAllByText("PENDING")).toHaveLength(2);
     expect(screen.getAllByText("Gym · Ayazağa Campus Gym")).toHaveLength(2);
@@ -564,7 +564,7 @@ test("WBS-5.3b done: a member finds a post with filters, sends a request, and th
   // Ada accepts it from her inbox.
   mockParams = undefined;
   await renderAs(ADA, backend.serviceFor(ADA.id), <RequestsScreen />);
-  expect(await screen.findByText("“Hi Ada, can I join?”")).toBeTruthy();
+  expect(await screen.findByText("Hi Ada, can I join?”")).toBeTruthy();
   await fireEvent.press(screen.getByRole("button", { name: /^Accept/ }));
   expect(await screen.findByText("ACCEPTED")).toBeTruthy();
   expect(backend.requests[0].status).toBe("ACCEPTED");

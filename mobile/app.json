@@ -2,6 +2,7 @@
   "expo": {
     "name": "CampusMatcher",
     "slug": "campusmatcher",
+    "description": "Find İTÜ companions for the library, the gym, and the cafeteria.",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",

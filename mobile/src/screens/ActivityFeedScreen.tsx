@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, TextInput, View } from "react-native";
 import ActivityCard from "../components/ActivityCard";
-import { Button, Chip, Page, PageHeader, SectionTitle } from "../components/DesignSystem";
+import { Button, Chip, Page, PageHeader, SectionTitle, TextAction } from "../components/DesignSystem";
+import { SkeletonCard } from "../components/motion";
 import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { feedQuery } from "../joinActivity/joinActivityService";
 import { CURRENT_MEMBER_ID, getHiddenMemberIds, usePrototypeData } from "../prototype/PrototypeData";
 import type { Activity, ActivityCategory } from "../prototype/PrototypeData";
 import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
-import { colors, spacing, typography } from "../theme/tokens";
+import { colors, radii, spacing, typography } from "../theme/tokens";
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
 export type CategoryFilter = "All" | ActivityCategory;
@@ -98,14 +99,17 @@ export default function ActivityFeedScreen() {
   useEffect(() => {
     if (loadNextPage) loadMoreFeed?.();
   }, [loadMoreFeed, loadNextPage]);
+  const [searchFocused, setSearchFocused] = useState(false);
   const hasFilters = filters.category !== "All" || filters.hour !== "Any time" || filters.venue.trim() !== "";
 
   return (
     <Page activeTab="ActivityFeed" onTabSelect={(tab) => openTab(navigation, tab)}>
       <PageHeader title="Find your people" subtitle="Open plans around campus" />
-      <View style={styles.searchBox}>
+      <View style={[styles.searchBox, searchFocused ? styles.searchFocused : null]}>
         <Text style={styles.searchIcon}>⌕</Text>
         <TextInput
+          onBlur={() => setSearchFocused(false)}
+          onFocus={() => setSearchFocused(true)}
           accessibilityLabel="Search campus venues"
           onChangeText={(venue) => update({ venue })}
           placeholder="Search a campus venue"
@@ -116,18 +120,18 @@ export default function ActivityFeedScreen() {
       </View>
 
       <SectionTitle title="What are you in the mood for?" />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+      <View style={styles.chips}>
         {categories.map((item) => (
           <Chip key={item} label={item} selected={filters.category === item} onPress={() => update({ category: item })} />
         ))}
-      </ScrollView>
+      </View>
 
       <SectionTitle title="Start time" />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+      <View style={styles.chips}>
         {hourFilters.map((item) => (
           <Chip key={item} label={item} selected={filters.hour === item} onPress={() => update({ hour: item })} />
         ))}
-      </ScrollView>
+      </View>
 
       <SectionTitle
         title="Open activities"
@@ -135,23 +139,23 @@ export default function ActivityFeedScreen() {
           <View style={styles.resultMeta}>
             <Text style={styles.count}>{visibleActivities.length} {visibleActivities.length === 1 ? "plan" : "plans"}</Text>
             {hasFilters && visibleActivities.length > 0 ? (
-              <Text accessibilityRole="button" style={styles.clear} onPress={() => setFilters(defaultFilters)}>Clear</Text>
+              <TextAction label="Clear" onPress={() => setFilters(defaultFilters)} />
             ) : null}
           </View>
         }
       />
       {firstLoad || searching ? (
-        <View style={styles.empty}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={styles.emptyCopy}>Loading open plans…</Text>
+        <View>
+          <Text style={styles.loadingCopy}>Loading open plans…</Text>
+          <SkeletonCard />
+          <SkeletonCard />
+          <SkeletonCard />
         </View>
       ) : loadFailed ? (
         <View style={styles.empty}>
           <Text style={styles.emptyTitle}>We couldn’t load the plans</Text>
           <Text style={styles.emptyCopy}>{feed?.error}</Text>
-          <Text accessibilityRole="button" style={styles.reset} onPress={() => loadFeed?.(query)}>
-            Try again
-          </Text>
+          <TextAction label="Try again" onPress={() => loadFeed?.(query)} />
         </View>
       ) : visibleActivities.length ? visibleActivities.map((activity) => (
         <ActivityCard
@@ -164,9 +168,7 @@ export default function ActivityFeedScreen() {
           <Text style={styles.emptyGlyph}>⌕</Text>
           <Text style={styles.emptyTitle}>No plans match just yet.</Text>
           <Text style={styles.emptyCopy}>Try another category, time, or campus venue.</Text>
-          <Text accessibilityRole="button" style={styles.reset} onPress={() => setFilters(defaultFilters)}>
-            Clear filters
-          </Text>
+          <TextAction label="Clear filters" onPress={() => setFilters(defaultFilters)} />
         </View>
       )}
       {feed && feed.items.length > 0 && feed.error ? <Text style={styles.feedError}>{feed.error}</Text> : null}
@@ -175,7 +177,8 @@ export default function ActivityFeedScreen() {
           <Button
             label={feed.loadingMore ? "Loading…" : "Show more plans"}
             variant="secondary"
-            disabled={feed.loadingMore || feed.status === "loading"}
+            loading={feed.loadingMore}
+            disabled={feed.status === "loading"}
             onPress={() => api?.loadMoreFeed()}
           />
         </View>
@@ -186,18 +189,19 @@ export default function ActivityFeedScreen() {
 }
 
 const styles = StyleSheet.create({
-  searchBox: { minHeight: 50, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingHorizontal: spacing.lg, borderRadius: 15, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  searchBox: { minHeight: 50, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingHorizontal: spacing.lg, borderRadius: radii.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  searchFocused: { borderColor: colors.primary, boxShadow: `0px 0px 0px 3px ${colors.primaryTint}` },
   searchIcon: { color: colors.primary, fontSize: 23 },
   searchInput: { flex: 1, color: colors.ink, fontSize: typography.label, paddingVertical: spacing.md },
-  chips: { gap: spacing.sm, paddingRight: spacing.lg },
+  // The chips wrap, so every choice is visible and nothing scrolls sideways.
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   count: { color: colors.muted, fontSize: typography.caption },
   resultMeta: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  clear: { color: colors.primary, fontSize: typography.caption, fontWeight: "700" },
   empty: { alignItems: "center", paddingHorizontal: spacing.xl, paddingVertical: spacing.xxxl, borderRadius: 20, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
   emptyGlyph: { color: colors.primary, fontSize: 32, marginBottom: spacing.md },
   emptyTitle: { color: colors.ink, fontSize: typography.heading, fontWeight: "700" },
   emptyCopy: { color: colors.muted, fontSize: typography.label, textAlign: "center", marginTop: spacing.sm, lineHeight: 20 },
-  reset: { color: colors.primary, fontSize: typography.label, fontWeight: "700", marginTop: spacing.lg },
+  loadingCopy: { color: colors.muted, fontSize: typography.label, marginBottom: spacing.md },
   more: { marginTop: spacing.md },
   feedError: { color: colors.danger, fontSize: typography.label, textAlign: "center", marginTop: spacing.md },
   privacyNote: { color: colors.muted, fontSize: typography.caption, textAlign: "center", paddingVertical: spacing.xl },

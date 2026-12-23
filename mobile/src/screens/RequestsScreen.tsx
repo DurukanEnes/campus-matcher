@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusEffect, useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
-import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag } from "../components/DesignSystem";
+import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { Avatar, Button, Card, Chip, HangingQuote, Page, PageHeader, SectionTitle, Tag } from "../components/DesignSystem";
+import { SkeletonCard } from "../components/motion";
 import { useJoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { getHiddenMemberIds, usePrototypeData, type JoinRequest } from "../prototype/PrototypeData";
 import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
-import { colors, radii, spacing, typography } from "../theme/tokens";
+import { colors, radii, spacing, touchTarget, typography } from "../theme/tokens";
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
 type RequestsRoute = RouteProp<RootStackParamList, "Requests">;
@@ -121,9 +122,10 @@ export default function RequestsScreen() {
       </View>
       {actionError ? <Text accessibilityRole="alert" style={styles.error}>{actionError}</Text> : null}
       {inboxLoading ? (
-        <View style={styles.empty}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={styles.emptyCopy}>Loading your requests…</Text>
+        <View>
+          <Text style={styles.loadingCopy}>Loading your requests…</Text>
+          <SkeletonCard />
+          <SkeletonCard />
         </View>
       ) : inboxFailed ? (
         <View style={styles.empty}>
@@ -139,7 +141,6 @@ export default function RequestsScreen() {
         return (
           <Card key={request.id} style={styles.requestCard}>
             <View style={styles.requestHeader}>
-              <Avatar initials={request.initials} size={46} tone={isIncoming ? "lavender" : "green"} />
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`View ${isIncoming ? request.requester : activity?.host ?? "host"}'s profile`}
@@ -149,12 +150,15 @@ export default function RequestsScreen() {
                     memberId: isIncoming ? request.requesterId : activity?.hostId ?? "",
                   })
                 }
-                style={styles.requestIdentity}
+                style={({ pressed }) => [styles.requestIdentity, pressed ? styles.identityPressed : null]}
               >
-                <Text style={styles.name}>{request.requester}</Text>
-                <Text style={styles.when}>
-                  {isIncoming ? [request.requesterDepartment, "İTÜ member"].filter(Boolean).join(" · ") : `To ${activity?.host ?? "the host"}`}
-                </Text>
+                <Avatar initials={request.initials} size={46} tone={isIncoming ? "lavender" : "green"} />
+                <View style={styles.identityText}>
+                  <Text style={styles.name}>{request.requester}</Text>
+                  <Text style={styles.when}>
+                    {isIncoming ? [request.requesterDepartment, "İTÜ member"].filter(Boolean).join(" · ") : `To ${activity?.host ?? "the host"}`}
+                  </Text>
+                </View>
               </Pressable>
               <Tag
                 label={request.status.toUpperCase()}
@@ -172,12 +176,15 @@ export default function RequestsScreen() {
                 <Text style={styles.activityLabel}>Plan details aren’t available</Text>
               )}
             </View>
-            <Text style={styles.message}>“{request.message}”</Text>
+            <View style={styles.messageRow}>
+              <HangingQuote style={styles.message}>{request.message}</HangingQuote>
+            </View>
             {isPending && isIncoming ? (
               <View style={styles.actions}>
                 <Button
                   label={api ? (busy ? "Accepting…" : "Accept") : "Accept & open chat"}
                   icon="✓"
+                  loading={busy}
                   disabled={busyId !== null}
                   onPress={() => void respond(request.id, true)}
                 />
@@ -190,6 +197,7 @@ export default function RequestsScreen() {
                   <Button
                     label={busy ? "Withdrawing…" : "Withdraw request"}
                     variant="quiet"
+                    loading={busy}
                     disabled={busyId !== null}
                     onPress={() => confirmWithdraw(request)}
                   />
@@ -204,6 +212,7 @@ export default function RequestsScreen() {
                   <Button
                     label={busy ? "Cancelling…" : "Cancel match"}
                     variant="quiet"
+                    loading={busy}
                     disabled={busyId !== null}
                     onPress={() => confirmCancel(request, isIncoming ? request.requester : activity?.host ?? "The host")}
                   />
@@ -240,13 +249,18 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: "row", gap: spacing.sm, marginBottom: spacing.lg },
   requestCard: { marginBottom: spacing.md, padding: spacing.lg },
   requestHeader: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  requestIdentity: { flex: 1 },
+  // The avatar and the name open the profile together; the highlight sticks out around them.
+  requestIdentity: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: touchTarget, margin: -spacing.xs, padding: spacing.xs, borderRadius: radii.md },
+  identityPressed: { backgroundColor: colors.primarySoft },
+  identityText: { flex: 1 },
   name: { color: colors.ink, fontSize: typography.body, fontWeight: "700" },
   when: { color: colors.muted, fontSize: typography.caption, marginTop: spacing.xs },
   activitySummary: { padding: spacing.md, backgroundColor: colors.canvas, borderRadius: radii.md, marginTop: spacing.lg },
   activityLabel: { color: colors.ink, fontSize: typography.label, fontWeight: "700" },
   activityTime: { color: colors.muted, fontSize: typography.caption, marginTop: spacing.xs },
-  message: { color: colors.ink, fontSize: typography.label, lineHeight: 21, marginVertical: spacing.lg },
+  message: { color: colors.ink, fontSize: typography.label, lineHeight: 21 },
+  messageRow: { marginVertical: spacing.lg },
+  loadingCopy: { color: colors.muted, fontSize: typography.label, marginBottom: spacing.md },
   actions: { gap: spacing.xs },
   waiting: { color: colors.muted, fontSize: typography.caption },
   empty: { alignItems: "center", padding: spacing.xxxl, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },

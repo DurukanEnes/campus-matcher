@@ -3,7 +3,7 @@ import { useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
-import { Avatar, Button, Card, Chip, Page, PageHeader, SectionTitle, Tag } from "../components/DesignSystem";
+import { Avatar, Button, Card, Chip, HangingQuote, Page, PageHeader, SectionTitle, Tag } from "../components/DesignSystem";
 import { CURRENT_MEMBER_ID, usePrototypeData } from "../prototype/PrototypeData";
 import type { Report } from "../prototype/PrototypeData";
 import { openTab } from "../navigation/openTab";
@@ -217,7 +217,11 @@ function DemoAdminReportsScreen() {
                 <Text style={styles.muted}>Reported member: {describe(selected).member?.name ?? "Unknown"}</Text>
                 <Text style={styles.muted}>Reason: {selected.reason}</Text>
                 <Text style={styles.muted}>Reported by {selected.reporter} · {selected.submitted}</Text>
-                <Text style={styles.reportBody}>{selected.details ? `“${selected.details}”` : "No description given."}</Text>
+                {selected.details ? (
+                  <HangingQuote style={styles.reportBody}>{selected.details}</HangingQuote>
+                ) : (
+                  <Text style={styles.reportBody}>No description given.</Text>
+                )}
                 {describe(selected).member?.status === "suspended" ? (
                   <Text style={styles.suspended}>Account suspended</Text>
                 ) : null}
@@ -536,7 +540,7 @@ function ReportEvidenceSection({ api, report }: { api: ModerationApi; report: Ad
           <Text style={styles.evidenceLabel}>POST</Text>
           <Text style={styles.muted}>{saved.post.title}</Text>
           <Text style={styles.muted}>{saved.post.when}</Text>
-          {saved.post.note ? <Text style={styles.muted}>“{saved.post.note}”</Text> : null}
+          {saved.post.note ? <HangingQuote style={styles.muted}>{saved.post.note}</HangingQuote> : null}
         </>
       ) : null}
       <Text style={styles.evidenceLabel}>PROFILE</Text>
@@ -670,7 +674,11 @@ function ApiAdminReportsScreen({ api }: { api: ModerationApi }) {
                     {selected.earlierReportCount} other {selected.earlierReportCount === 1 ? "report" : "reports"} about this member
                   </Text>
                 ) : null}
-                <Text style={styles.reportBody}>{selected.details ? `“${selected.details}”` : "No description given."}</Text>
+                {selected.details ? (
+                  <HangingQuote style={styles.reportBody}>{selected.details}</HangingQuote>
+                ) : (
+                  <Text style={styles.reportBody}>No description given.</Text>
+                )}
                 {selected.reportedMemberSuspended ? <Text style={styles.suspended}>Account suspended</Text> : null}
                 {selected.suspension ? <Text style={styles.muted}>{selected.suspension}</Text> : null}
               </Card>
@@ -715,10 +723,10 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.ink, fontSize: typography.label, fontWeight: "700" },
   actions: { gap: spacing.sm, marginTop: spacing.lg },
   tabs: { flexDirection: "row", gap: spacing.sm, marginVertical: spacing.lg },
-  evidenceLabel: { color: colors.primary, fontSize: 10, fontWeight: "800", letterSpacing: 1.2, marginTop: spacing.sm },
+  evidenceLabel: { color: colors.primary, fontSize: typography.caption, fontWeight: "800", letterSpacing: 1.2, marginTop: spacing.sm },
   durations: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   adminNotice: { padding: spacing.md, borderRadius: radii.md, backgroundColor: colors.lavender, alignItems: "center" },
-  adminNoticeText: { color: colors.ink, fontSize: 10, fontWeight: "800", letterSpacing: 1.2 },
+  adminNoticeText: { color: colors.ink, fontSize: typography.caption, fontWeight: "800", letterSpacing: 1.2 },
   reportBody: { color: colors.ink, fontSize: typography.label, lineHeight: 20, marginTop: spacing.sm },
   suspended: { color: colors.danger, fontSize: typography.label, fontWeight: "700", marginTop: spacing.sm },
   error: { color: colors.danger, fontSize: typography.label, lineHeight: 20, marginTop: spacing.sm },

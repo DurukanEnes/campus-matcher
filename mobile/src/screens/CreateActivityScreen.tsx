@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import {
   defaultActivityService,
   toActivityApiError,
@@ -23,6 +23,7 @@ import {
   type PostErrors,
 } from "../activities/postRules";
 import { Button, Card, Chip, Field, Page, PageHeader, SectionTitle } from "../components/DesignSystem";
+import { ExpandingPanel } from "../components/motion";
 import { toCategory } from "../joinActivity/joinActivityService";
 import type { ActivityCategory } from "../prototype/PrototypeData";
 import { usePrototypeData } from "../prototype/PrototypeData";
@@ -31,6 +32,9 @@ import type { RootStackParamList } from "../navigation/types";
 import { colors, spacing, typography } from "../theme/tokens";
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
+
+/** How many days the date choice shows at first (Hick's law). */
+const FIRST_DATES = 3;
 type CreateRoute = RouteProp<RootStackParamList, "CreateActivity">;
 const activityCategories: ActivityCategory[] = ["Library", "Gym", "Cafeteria"];
 
@@ -79,6 +83,7 @@ export default function CreateActivityScreen({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [showAllDates, setShowAllDates] = useState(false);
 
   // ---- Venues (WBS-4.1): loaded per category with the API, fixed in demo mode.
   const [venues, setVenues] = useState<VenueState>({ lists: {}, error: null });
@@ -134,7 +139,9 @@ export default function CreateActivityScreen({
   };
 
   // A post planned beyond the next seven days keeps its own date chip when edited.
-  const dateChips = dates.some((item) => item.iso === date) ? dates : [...dates, { iso: date, label: dateLabel(date, today) }];
+  const allDates = dates.some((item) => item.iso === date) ? dates : [...dates, { iso: date, label: dateLabel(date, today) }];
+  // The first days are enough for most plans; the rest come on request.
+  const dateChips = showAllDates ? allDates : allDates.filter((item, index) => index < FIRST_DATES || item.iso === date);
 
   const sameTime = (typed: string, saved: string) => {
     const minutes = parseTime(typed);
@@ -262,18 +269,17 @@ export default function CreateActivityScreen({
               {formError}
             </Text>
           ) : null}
-          {confirmingDelete ? (
-            <Card style={styles.confirmCard}>
-              <Text style={styles.stateTitle}>Delete this matched plan?</Text>
-              <Text style={styles.stateBody}>
-                The match is cancelled and your companion is told. The plan, its requests, and its chats are deleted.
-              </Text>
-              <Button label={saving ? "Deleting…" : "Yes, delete it"} variant="danger" onPress={deletePost} disabled={saving} />
-              <Button label="Keep it" variant="secondary" onPress={() => setConfirmingDelete(false)} />
-            </Card>
-          ) : (
-            <Button label="Delete this plan" variant="quiet" onPress={() => setConfirmingDelete(true)} disabled={saving} />
-          )}
+          <ExpandingPanel
+            open={confirmingDelete}
+            closed={<Button label="Delete this plan" variant="quiet" onPress={() => setConfirmingDelete(true)} disabled={saving} />}
+          >
+            <Text style={styles.stateTitle}>Delete this matched plan?</Text>
+            <Text style={styles.stateBody}>
+              The match is cancelled and your companion is told. The plan, its requests, and its chats are deleted.
+            </Text>
+            <Button label={saving ? "Deleting…" : "Yes, delete it"} variant="danger" onPress={deletePost} loading={saving} />
+            <Button label="Keep it" variant="secondary" onPress={() => setConfirmingDelete(false)} />
+          </ExpandingPanel>
         </View>
       </Page>
     );
@@ -285,11 +291,11 @@ export default function CreateActivityScreen({
     <Page showTabs={false} avoidKeyboard>
       <PageHeader title={title} subtitle={subtitle} onBack={() => navigation.goBack()} />
       <Text style={styles.step}>01  /  YOUR ACTIVITY</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+      <View style={styles.chips}>
         {activityCategories.map((item) => (
           <Chip key={item} label={item} selected={category === item} onPress={() => chooseCategory(item)} />
         ))}
-      </ScrollView>
+      </View>
 
       <SectionTitle title="Where should people meet?" />
       <Text style={styles.helper}>Choose a spot from the İTÜ campus venue list.</Text>
@@ -316,11 +322,12 @@ export default function CreateActivityScreen({
       ) : null}
 
       <SectionTitle title="When?" />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+      <View style={styles.chips}>
         {dateChips.map((item) => (
           <Chip key={item.iso} label={item.label} selected={date === item.iso} onPress={() => setDate(item.iso)} />
         ))}
-      </ScrollView>
+        {dateChips.length < allDates.length ? <Chip label="More days" onPress={() => setShowAllDates(true)} /> : null}
+      </View>
       <View style={styles.timeRow}>
         <View style={styles.timeField}>
           <Field label="Start time" value={start} onChangeText={setStart} placeholder="19:00" error={errors.start} />
@@ -351,7 +358,7 @@ export default function CreateActivityScreen({
         label={editing ? (saving ? "Saving…" : "Save changes") : saving ? "Publishing…" : "Publish activity"}
         icon={editing ? undefined : "↗"}
         onPress={publish}
-        disabled={saving}
+        loading={saving}
       />
 
       {editing ? (
@@ -361,16 +368,15 @@ export default function CreateActivityScreen({
             variant="quiet"
             onPress={() => navigation.navigate("Requests", { tab: "Incoming" })}
           />
-          {confirmingDelete ? (
-            <Card style={styles.confirmCard}>
-              <Text style={styles.stateTitle}>Delete this plan?</Text>
-              <Text style={styles.stateBody}>Its pending join requests and their chats are deleted too.</Text>
-              <Button label="Yes, delete it" variant="danger" onPress={deletePost} disabled={saving} />
-              <Button label="Keep it" variant="secondary" onPress={() => setConfirmingDelete(false)} />
-            </Card>
-          ) : (
-            <Button label="Delete this plan" variant="quiet" onPress={() => setConfirmingDelete(true)} disabled={saving} />
-          )}
+          <ExpandingPanel
+            open={confirmingDelete}
+            closed={<Button label="Delete this plan" variant="quiet" onPress={() => setConfirmingDelete(true)} disabled={saving} />}
+          >
+            <Text style={styles.stateTitle}>Delete this plan?</Text>
+            <Text style={styles.stateBody}>Its pending join requests and their chats are deleted too.</Text>
+            <Button label="Yes, delete it" variant="danger" onPress={deletePost} loading={saving} />
+            <Button label="Keep it" variant="secondary" onPress={() => setConfirmingDelete(false)} />
+          </ExpandingPanel>
         </View>
       ) : (
         <Text style={styles.footer}>You can edit or remove your post from Home.</Text>
@@ -381,7 +387,7 @@ export default function CreateActivityScreen({
 
 const styles = StyleSheet.create({
   step: { color: colors.primary, fontSize: typography.caption, fontWeight: "800", letterSpacing: 1.4, marginBottom: spacing.md },
-  chips: { gap: spacing.sm, paddingRight: spacing.lg, marginBottom: spacing.lg },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginBottom: spacing.lg },
   helper: { color: colors.muted, fontSize: typography.label, marginTop: -spacing.sm, marginBottom: spacing.md, lineHeight: 20 },
   venueChips: { gap: spacing.sm, marginBottom: spacing.lg },
   venueState: { gap: spacing.sm, alignItems: "flex-start", marginBottom: spacing.lg },
@@ -390,7 +396,7 @@ const styles = StyleSheet.create({
   formError: { color: colors.danger, fontSize: typography.label, lineHeight: 20, marginBottom: spacing.md },
   timeRow: { flexDirection: "row", gap: spacing.md },
   timeField: { flex: 1 },
-  preview: { backgroundColor: colors.primarySoft, borderColor: colors.primarySoft, marginBottom: spacing.lg },
+  preview: { backgroundColor: colors.primarySoft, borderColor: colors.primarySoft, shadowColor: colors.primary, marginBottom: spacing.lg },
   previewTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   previewLabel: { color: colors.primary, fontSize: typography.caption, fontWeight: "800", letterSpacing: 1.2 },
   sparkle: { color: colors.primary, fontSize: 21 },
@@ -402,7 +408,6 @@ const styles = StyleSheet.create({
   gpsText: { flex: 1, color: colors.muted, fontSize: typography.caption },
   footer: { color: colors.muted, textAlign: "center", fontSize: typography.caption, paddingVertical: spacing.lg },
   editActions: { gap: spacing.sm, marginTop: spacing.md, paddingBottom: spacing.lg },
-  confirmCard: { gap: spacing.sm },
   stateCard: { gap: spacing.sm, marginTop: spacing.lg },
   stateTitle: { color: colors.ink, fontSize: typography.body, fontWeight: "700" },
   stateBody: { color: colors.muted, fontSize: typography.label, lineHeight: 20, marginBottom: spacing.sm },

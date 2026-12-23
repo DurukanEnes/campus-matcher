@@ -28,7 +28,7 @@ test("FR-14: the owner sees each incoming request with its message and requester
 
   expect(screen.getByText("Deniz Aydın")).toBeTruthy();
   expect(screen.getByText("Computer Engineering · İTÜ member")).toBeTruthy();
-  expect(screen.getByText("“Hi! I have a free hour after class. Mind if I join?”")).toBeTruthy();
+  expect(screen.getByText("Hi! I have a free hour after class. Mind if I join?”")).toBeTruthy();
   expect(screen.getByText("Selin Yıldız")).toBeTruthy();
   expect(screen.getAllByText("PENDING")).toHaveLength(2);
 });
@@ -76,7 +76,7 @@ test("a request sent from a post detail appears in the Sent tab as pending", asy
   await fireEvent.changeText(screen.getByLabelText("Message"), "Can I join you?");
   await fireEvent.press(screen.getByRole("button", { name: /Send join request/ }));
 
-  expect(screen.getByText("“Can I join you?”")).toBeTruthy();
+  expect(screen.getByText("Can I join you?”")).toBeTruthy();
   expect(screen.getByText("To Ada Demir")).toBeTruthy();
   expect(screen.getByText("Waiting for Ada Demir to answer.")).toBeTruthy();
 });

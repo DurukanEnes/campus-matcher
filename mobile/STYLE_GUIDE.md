@@ -12,19 +12,21 @@ The prototype uses sample data only. Registration, matching, chat, profile edits
 
 | Token | Hex | Use |
 |---|---|---|
-| Ink | `#18332B` | Primary text and headings |
-| Muted | `#6E8078` | Supporting text, hints, and timestamps |
+| Ink | `#183329` | Primary text and headings |
+| Muted | `#566A62` | Supporting text, hints, and timestamps |
 | Canvas | `#F7F7F2` | Main screen background |
 | Surface | `#FFFFFF` | Cards, fields, and navigation |
 | Primary | `#176B4B` | Main actions, selected controls, links |
-| Primary dark | `#104F39` | Emphasis on light-green surfaces |
-| Primary soft | `#E5F1E9` | Selected chips and calm information panels |
+| Primary dark | `#104F37` | Emphasis on light-green surfaces |
+| Primary soft | `#E5F1EC` | Selected chips and calm information panels |
 | Lime | `#C9E9A3` | Brand accent and positive highlights |
 | Peach | `#F7D8C8` | Gym category and warm status accents |
 | Lavender | `#E9E4F6` | Cafeteria category and secondary accent |
-| Line | `#E5E9E3` | Subtle borders and dividers |
-| Danger | `#B5473B` | Blocking, suspension, and destructive actions |
+| Line | `#E3E9E7` | Subtle borders and dividers |
+| Danger | `#A83E33` | Blocking, suspension, and destructive actions |
 | Danger soft | `#FCEBE7` | Destructive action background |
+
+Every green is a shade of one hue (157°): only lightness and saturation change. Further shades for art and decoration are in `src/theme/tokens.ts`; do not write hex values in screens. Gradients use `easedGradient`, not two plain stops.
 
 Category accents: Library uses Primary soft, Gym uses Peach, and Cafeteria uses Lavender. Do not rely on color alone to communicate category or status; include a text label.
 
@@ -38,8 +40,10 @@ Use the system sans-serif font for consistent native rendering and dynamic type 
 | Page title | 25 | 800 | Screen heading |
 | Section heading | 18 | 700 | Group titles |
 | Body | 15 | 400–600 | Explanations and longer copy |
-| Label | 13 | 600–700 | Fields, cards, and controls |
-| Caption | 11 | 400–700 | Metadata and helper text |
+| Label | 14 | 600–700 | Fields, cards, and controls |
+| Caption | 12 | 400–700 | Metadata and helper text |
+
+Nothing is smaller than 12 points or lighter than weight 400. Times use tabular figures; one-time codes use the monospaced `Field code`.
 
 Use sentence case, short labels, and generous line height. Keep secondary text readable and ensure controls remain usable with larger system text settings.
 
@@ -54,7 +58,9 @@ Spacing uses a 4-point base: `4, 8, 12, 16, 24, 32, 40`. Use 16–24 points insi
 | Large | 22 | Main cards and hero panels |
 | Pill | 999 | Chips, filters, and status tags |
 
-Keep borders light and shadows subtle. Avoid heavy dividers; use spacing and surface contrast to separate content.
+Keep borders light and shadows subtle. Avoid heavy dividers; use spacing and surface contrast to separate content. A shadow under a coloured control takes that colour.
+
+Titles, text, and controls share the left edge of the page; the back button sits above the title. The highlight of a pressed row or text action sticks out around that edge, and so does an opening quotation mark (`HangingQuote`).
 
 ## Icon and visual assets
 
@@ -75,7 +81,10 @@ Keep borders light and shadows subtle. Avoid heavy dividers; use spacing and sur
 | `Tag` | Status and category labels |
 | `Avatar` | Initial-based profile placeholder |
 | `Card` | Shared surface, border, radius, and elevation |
-| `Field` | Labeled, accessible text input |
+| `Field` | Labeled, accessible text input with a focus ring; password fields have an eye button |
+| `TextAction` | Quiet text button or link with a full touch target |
+| `HangingQuote` | Quoted words with a hanging quotation mark |
+| `Pulse`, `Stage`, `MaskReveal`, `CrossfadeIcon`, `ExpandingPanel`, `SkeletonCard` | Motion, in `src/components/motion.tsx` |
 | `ActivityCard` | Feed and Home activity summary |
 | `SectionTitle` | Consistent section heading and optional action |
 
@@ -87,6 +96,15 @@ Keep borders light and shadows subtle. Avoid heavy dividers; use spacing and sur
 - Use clear inline empty, validation, and confirmation states; reserve alerts for critical confirmation.
 - Never ask for GPS, show maps, or suggest distance-based matching.
 - A match applies to one activity only. Keep the matched activity chat until end-of-day cleanup on the planned date.
+
+## Motion and feedback
+
+- Every action answers at once: a pressed state, a spinner in the button (`loading`), or a skeleton card while content loads.
+- A pulse confirms a change. A confirmation expands in place of the button that asked for it.
+- Welcome and Home stage their parts, the most important first. Steps are 90 ms apart and never block a tap.
+- Lists bounce past their edge. Nothing scrolls sideways; chips wrap, and long choices start with the likely ones ("More days").
+- Urgency is written in words ("Starts in 40 min"), from three hours before the start.
+- All motion respects the system setting for reduced motion.
 
 ## Prototype navigation
 

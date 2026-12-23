@@ -202,7 +202,7 @@ function EditProfileForm({ profile, onDone }: { profile: MyProfile; onDone: () =
         <Text accessibilityRole="alert" style={styles.saveError}>{saveError}</Text>
       ) : null}
       <View style={styles.saveButton}>
-        <Button label={saving ? "Saving…" : "Save changes"} onPress={saveEdit} disabled={saving} />
+        <Button label={saving ? "Saving…" : "Save changes"} onPress={saveEdit} loading={saving} />
       </View>
     </Page>
   );

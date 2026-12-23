@@ -7,11 +7,12 @@ import { useChat, useChatApi, type ChatApi } from "../chat/ChatContext";
 import { chatState, firstMessage, formatClock, validateMessage } from "../chat/chatRules";
 import { ChatConnection, type ChatView } from "../chat/chatService";
 import { Avatar, Button, Page, PageHeader, Tag } from "../components/DesignSystem";
+import { Pulse } from "../components/motion";
 import { useJoinActivityApi, type JoinActivityApi } from "../joinActivity/JoinActivityContext";
 import { usePrototypeData, type Activity, type JoinRequest, type RequestStatus } from "../prototype/PrototypeData";
 import { openTab } from "../navigation/openTab";
 import type { RootStackParamList } from "../navigation/types";
-import { colors, radii, spacing, typography } from "../theme/tokens";
+import { colors, radii, spacing, touchTarget, typography } from "../theme/tokens";
 
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
 type ChatRoute = RouteProp<RootStackParamList, "Chat">;
@@ -151,6 +152,7 @@ function ApiChat({ chatApi, joinApi }: { chatApi: ChatApi; joinApi: JoinActivity
         draft={draft}
         error={error}
         canSend={canSend}
+        sentCount={bubbles.filter((bubble) => bubble.mine).length}
         onChange={(value) => {
           setDraft(value);
           setError(undefined);
@@ -223,6 +225,7 @@ function DemoChat({ now }: { now: () => Date }) {
             draft={draft}
             error={error}
             canSend={canSend}
+            sentCount={bubbles.filter((bubble) => bubble.mine).length}
             onChange={(value) => {
               setDraft(value);
               setError(undefined);
@@ -285,7 +288,7 @@ function ChatLayout({
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   return (
     <Page showTabs={false} scrollable={false} avoidKeyboard>
-      <PageHeader title={title} subtitle={activity ? `${activity.category} · ${activity.venue}` : undefined} onBack={onBack} />
+      <PageHeader title={title} subtitle={activity ? `${activity.category} · ${activity.venue}` : undefined} onBack={onBack} inline />
       {activity ? (
         <View style={styles.activityBanner}>
           <Text style={styles.activityGlyph}>✳</Text>
@@ -309,6 +312,8 @@ function ChatLayout({
         ref={scroll}
         style={styles.messages}
         contentContainerStyle={styles.messageList}
+        alwaysBounceVertical
+        overScrollMode="always"
         showsVerticalScrollIndicator={false}
         onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}
       >
@@ -347,15 +352,19 @@ function Composer({
   draft,
   error,
   canSend,
+  sentCount,
   onChange,
   onSend,
 }: {
   draft: string;
   error: string | undefined;
   canSend: boolean;
+  /** The button pulses when this grows: the message is on its way. */
+  sentCount: number;
   onChange: (value: string) => void;
   onSend: () => void;
 }) {
+  const [focused, setFocused] = useState(false);
   return (
     <>
       {error ? (
@@ -363,8 +372,10 @@ function Composer({
           {error}
         </Text>
       ) : null}
-      <View style={styles.composer}>
+      <View style={[styles.composer, focused ? styles.composerFocused : null]}>
         <TextInput
+          onBlur={() => setFocused(false)}
+          onFocus={() => setFocused(true)}
           accessibilityLabel="Chat message"
           onChangeText={onChange}
           onSubmitEditing={onSend}
@@ -374,16 +385,18 @@ function Composer({
           style={styles.input}
           value={draft}
         />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Send message"
-          accessibilityState={{ disabled: !canSend }}
-          disabled={!canSend}
-          onPress={onSend}
-          style={[styles.sendButton, canSend ? null : styles.sendDisabled]}
-        >
-          <Text style={styles.sendGlyph}>↑</Text>
-        </Pressable>
+        <Pulse trigger={sentCount}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
+            accessibilityState={{ disabled: !canSend }}
+            disabled={!canSend}
+            onPress={onSend}
+            style={[styles.sendButton, canSend ? null : styles.sendDisabled]}
+          >
+            <Text style={styles.sendGlyph}>↑</Text>
+          </Pressable>
+        </Pulse>
       </View>
     </>
   );
@@ -400,7 +413,7 @@ const styles = StyleSheet.create({
   noticeText: { flex: 1, color: colors.muted, fontSize: typography.caption },
   messages: { flex: 1, marginTop: spacing.md },
   messageList: { gap: spacing.md, paddingVertical: spacing.md },
-  dayDivider: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: 1.4, textAlign: "center", marginBottom: spacing.sm },
+  dayDivider: { color: colors.muted, fontSize: typography.caption, fontWeight: "700", letterSpacing: 1.4, textAlign: "center", marginBottom: spacing.sm },
   messageRow: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, maxWidth: "88%" },
   mineRow: { alignSelf: "flex-end" },
   bubble: { borderRadius: 18, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
@@ -408,15 +421,16 @@ const styles = StyleSheet.create({
   theirBubble: { backgroundColor: colors.surface, borderBottomLeftRadius: 5, borderWidth: 1, borderColor: colors.line },
   messageText: { color: colors.ink, fontSize: typography.label, lineHeight: 20 },
   mineText: { color: colors.surface },
-  messageTime: { color: colors.muted, fontSize: 9, textAlign: "right", marginTop: spacing.xs },
-  mineTime: { color: "#D8E9DF" },
+  messageTime: { color: colors.muted, fontSize: typography.caption, textAlign: "right", marginTop: spacing.xs },
+  mineTime: { color: colors.onPrimaryMuted },
   error: { color: colors.danger, fontSize: typography.caption, marginBottom: spacing.sm },
   composer: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, paddingLeft: spacing.lg, borderWidth: 1, borderColor: colors.line, borderRadius: radii.pill, backgroundColor: colors.surface },
+  composerFocused: { borderColor: colors.primary, boxShadow: `0px 0px 0px 3px ${colors.primaryTint}` },
   input: { flex: 1, color: colors.ink, fontSize: typography.label, paddingVertical: spacing.sm },
-  sendButton: { width: 38, height: 38, borderRadius: 19, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
+  sendButton: { width: touchTarget, height: touchTarget, borderRadius: touchTarget / 2, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
   sendDisabled: { opacity: 0.4 },
   sendGlyph: { color: colors.surface, fontSize: 20, fontWeight: "700", marginTop: -2 },
-  expiry: { color: colors.muted, fontSize: 10, lineHeight: 15, textAlign: "center", paddingTop: spacing.md },
+  expiry: { color: colors.muted, fontSize: typography.caption, lineHeight: 17, textAlign: "center", paddingTop: spacing.md },
   reconnecting: { color: colors.muted, fontSize: typography.caption, textAlign: "center", paddingTop: spacing.sm },
   failed: { gap: spacing.sm, alignItems: "center" },
   readOnly: { padding: spacing.lg, borderRadius: radii.md, backgroundColor: colors.dangerSoft },
