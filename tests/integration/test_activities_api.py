@@ -392,3 +392,4 @@ def test_overlap_message_names_the_other_post(client, owner, venue, auth_headers
     message = response.json()["detail"]["message"]
     assert f"post {first['id']}" in message
     assert "19:00-21:00" in message
+    assert venue.name in message

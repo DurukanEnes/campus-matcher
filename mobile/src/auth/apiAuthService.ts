@@ -63,7 +63,9 @@ export function toAuthError(error: unknown, options: { refresh?: boolean } = {})
   const detail = (response.data as { detail?: unknown } | undefined)?.detail;
   const code = typeof detail === "object" && detail !== null ? (detail as { code?: unknown }).code : undefined;
 
-  if (code === "ACCOUNT_SUSPENDED") return new AuthError("ACCOUNT_SUSPENDED");
+  if (code === "ACCOUNT_SUSPENDED") {
+    return new AuthError(code, { suspendedUntil: (detail as { suspended_until?: string | null }).suspended_until });
+  }
   // An unknown, expired, or revoked refresh token: the member has to log in again.
   if (options.refresh && response.status === 401) return new AuthError("SESSION_EXPIRED");
   if (typeof code === "string" && KNOWN_CODES.has(code as AuthErrorCode)) {

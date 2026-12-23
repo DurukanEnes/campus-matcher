@@ -17,7 +17,8 @@ function open(navigation: NavigationContainerRefWithCurrent<RootStackParamList>,
 /**
  * Registers the device token after sign-in and opens the related screen when a
  * notification is tapped. A tap that arrives before navigation is ready (the app was
- * started by the notification) is kept and opened in onNavigationReady.
+ * started by the notification) is kept and opened in onNavigationReady. A tap while
+ * signed out opens the login; the screen follows after the sign-in (UC-10 A1).
  */
 export function PushNotifications({
   navigation,
@@ -33,23 +34,33 @@ export function PushNotifications({
 
   useEffect(showNotificationsInForeground, []);
 
+  const openPending = useCallback(() => {
+    if (!pending.current || !navigation.isReady()) return;
+    // Requests and chats belong to a member, so the route waits for the sign-in.
+    if (!signedIn.current) {
+      navigation.navigate("Login");
+      return;
+    }
+    const route = pending.current;
+    pending.current = undefined;
+    open(navigation, route);
+  }, [navigation]);
+
   const navigate = useCallback(
     (name: NotificationRoute["name"], params: NotificationRoute["params"]) => {
-      // Requests and chats belong to a member; after sign-out a tap only opens the app.
-      if (!signedIn.current) return;
-      const route = { name, params } as NotificationRoute;
-      if (navigation.isReady()) open(navigation, route);
-      else pending.current = route;
+      pending.current = { name, params } as NotificationRoute;
+      openPending();
     },
-    [navigation],
+    [openPending],
   );
 
-  useImperativeHandle(ref, () => ({
-    onNavigationReady: () => {
-      if (pending.current) open(navigation, pending.current);
-      pending.current = undefined;
-    },
-  }));
+  useImperativeHandle(ref, () => ({ onNavigationReady: openPending }), [openPending]);
+
+  // After the sign-in: the login screen has already gone to Home, so the screen opens on top of it.
+  const isSignedIn = session !== null;
+  useEffect(() => {
+    if (isSignedIn) openPending();
+  }, [isSignedIn, openPending]);
 
   useNotificationNavigation(expoNotificationSource, navigate);
   usePushRegistration(session !== null, () => registerForPushNotifications(expoPushDeps));

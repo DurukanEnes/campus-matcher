@@ -262,6 +262,18 @@ describe("LoginScreen", () => {
     expect(screen.getByText("Signed out")).toBeTruthy();
   });
 
+  test.each([
+    [new Date(2026, 11, 18, 14, 0).toISOString(), "This account is suspended until 18 Dec, 14:00. You can log in again after that."],
+    [null, "This account is suspended permanently."],
+  ])("UC-02 A3: a suspended account is told until when (%s)", async (suspendedUntil, message) => {
+    const service = createMockAuthService();
+    service.login = async () => Promise.reject(new AuthError("ACCOUNT_SUSPENDED", { suspendedUntil }));
+    await renderWithAuth(<LoginScreen />, service);
+    await logIn("demo@itu.edu.tr", "campus123");
+
+    expect(await screen.findByText(message)).toBeTruthy();
+  });
+
   test("without a connection the member is asked to check it", async () => {
     const service = createMockAuthService();
     service.login = async () => Promise.reject(new AuthError("NETWORK_ERROR"));

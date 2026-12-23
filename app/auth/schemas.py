@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -75,3 +76,12 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     detail: ErrorDetail
+
+
+class LoginRefusedDetail(ErrorDetail):
+    # Only with ACCOUNT_SUSPENDED: when the suspension ends; null for a permanent one.
+    suspended_until: datetime | None = None
+
+
+class LoginRefusedResponse(BaseModel):
+    detail: LoginRefusedDetail

@@ -105,8 +105,9 @@ def _check_no_overlap(
             raise ActivityError(
                 status_code,
                 code,
-                f"You already have an open post in this time window: post {other.id}, "
-                f"{other.start_time:%H:%M}-{other.end_time:%H:%M}. Change the time or edit that post.",
+                f"You already have an open post in this time window: {db.get(Venue, other.venue_id).name}, "
+                f"{other.start_time:%H:%M}-{other.end_time:%H:%M} (post {other.id}). "
+                "Change the time or edit that post.",
             )
 
 

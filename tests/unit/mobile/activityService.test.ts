@@ -150,8 +150,15 @@ describe("activity errors", () => {
     });
   });
 
+  test("FR-35: an overlap is explained with the API's message, which names the other post", () => {
+    const message = "You already have an open post in this time window: Main Library, 19:00-21:00 (post 7). Change the time or edit that post.";
+    const refused = apiError(409, { detail: { code: "OVERLAPPING_POST", message } });
+
+    expect(toActivityApiError(refused)).toMatchObject({ code: "OVERLAPPING_POST", message });
+  });
+
   test("other refusals are shown for the whole form", () => {
-    expect(errorOf(409, "OVERLAPPING_POST")).toMatchObject({
+    expect(errorOf(409, "OVERLAPPING_POST", "")).toMatchObject({
       field: undefined,
       message: "You already have an open plan in this time window.",
     });
