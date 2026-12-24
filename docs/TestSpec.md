@@ -11,7 +11,7 @@
 | **Group members** | Enes Durukan — 150230100, Erinç Özarı — 150190060, Mohammed Alashi — 150240935, Ali Çetin — 150190741, İbrahim Meral — 150220101 |
 | **Instructor** | Prof. Dr. Tolga Ovatman, Assoc. Prof. Dr. Ayşe Tosun |
 | **Submission date** | 2026-12-23 |
-| **Document version** | 1.1 |
+| **Document version** | 1.0 |
 
 ---
 
@@ -20,7 +20,6 @@
 | Version | Date | Author(s) | Section(s) affected | Change type | Description of change |
 |---|---|---|---|---|---|
 | 1.0 | 2026-12-23 | Enes Durukan | All | Added | First version: test plan and the results for `main` at `fa2d741` (WBS-12.4). |
-| 1.1 | 2026-12-24 | İbrahim Meral | 4.1–4.3, Appendix C | Updated | Staging smoke test results (RUN-10 and manual tests). |
 
 ---
 
