@@ -11,7 +11,7 @@
 | **Group members** | Enes Durukan — 150230100, Erinç Özarı — 150190060, Mohammed Alashi — 150240935, Ali Çetin — 150190741, İbrahim Meral — 150220101 |
 | **Instructor** | Prof. Dr. Tolga Ovatman, Assoc. Prof. Dr. Ayşe Tosun |
 | **Submission date** | 2026-12-23 |
-| **Document version** | 1.0 |
+| **Document version** | 1.1 |
 
 ---
 
@@ -20,6 +20,7 @@
 | Version | Date | Author(s) | Section(s) affected | Change type | Description of change |
 |---|---|---|---|---|---|
 | 1.0 | 2026-12-23 | Enes Durukan | All | Added | First version: test plan and the results for `main` at `fa2d741` (WBS-12.4). |
+| 1.1 | 2026-12-24 | İbrahim Meral | 4.1–4.3, Appendix C | Updated | Staging smoke test results (RUN-10 and manual tests). |
 
 ---
 
@@ -403,8 +404,8 @@ The staging smoke tests STG-01–14 prepare the acceptance tests: they check hea
 | Integration | 422 | 422 | 422 | 0 | 0 | 0 |
 | Black box | 104 | 98 | 93 | 5 | 6 | 0 |
 | Unit | 618 | 618 | 618 | 0 | 0 | 0 |
-| Additional tests | 101 | 96 | 75 | 0 | 0 | 26 |
-| **Total** | **1,245** | **1,234** | **1,208** | **5** | **6** | **26** |
+| Additional tests | 101 | 96 | 89 | 0 | 0 | 12 |
+| **Total** | **1,245** | **1,234** | **1,222** | **5** | **6** | **12** |
 
 Each ID is counted once with its latest status. "Additional tests" are the 77 SEC, 14 STG, 2 PERF, 2 LOAD, and 6 UAT cases. "Blocked" means that the case is planned, but the app does not contain the function; these cases are not counted as implemented. Five additional tests are not implemented yet: SEC-77, PERF-01, PERF-02, LOAD-01, and LOAD-02. A BB case is a statement about a use case and can use a UNIT or IT case as its evidence. The groups therefore overlap in evidence, but no ID is counted twice.
 
@@ -501,7 +502,7 @@ A case is **Failed** when a result or information promised by the flow is missin
 
 **Summary.** All 1,040 unit and integration cases pass, and the four earlier defects are closed on the tested build. 93 of 104 black box cases pass. The five failures concern guidance in the app; none loses data or opens access. Their fixes are written but not part of the tested build, so the cases stay Failed until the retest. All six blocked cases are missing functions, two of them optional.
 
-**Limits of the conclusions.** The tests ran on development machines and in CI, not on staging or phones. Real push delivery, real e-mail, network delay, and behavior under load are therefore not proven. The mobile tests render the screens without a device, so layout and native behavior need UAT-02.
+**Limits of the conclusions.** The unit and integration tests ran on development machines and in CI; on staging only the smoke flows STG-01–14 were run. Real push delivery, network delay, and behavior under load are not proven. The mobile tests render the screens without a device, so layout and native behavior need UAT-02.
 
 ### 4.3 Additional Test Results
 
@@ -512,7 +513,8 @@ A case is **Failed** when a result or information promised by the flow is missin
 | RUN-06 | SEC-74–75 | bcrypt cost 12; clean logs | 2 passed | Passed |
 | — | SEC-76 | HTTPS and WSS only | No recorded execution | Not run |
 | — | SEC-77 | No open Critical or High finding | Retest pending after the latest fixes | Not run |
-| — | STG-01–14 | Smoke flows pass on staging | Needs staging accounts and approval | Not run |
+| RUN-10 | STG-01–08, STG-12–14 | Smoke flows pass on staging | 11 passed (2026-12-24, İbrahim Meral; test code at `1c1e4f8`, deployed commit not checked) | Passed |
+| Manual | STG-09–11 | Report review, registration with a real e-mail code, login lock | Skipped in RUN-10; tested manually on staging by the team | Passed |
 | — | PERF-01, PERF-02 | Under 1 second; within 2 seconds | Staging scripts not written yet | Not run |
 | — | LOAD-01, LOAD-02 | 95% within 500 ms; recovery | Locust script not written yet | Not run |
 | — | UAT-01–06 | Section 3.4 | No recorded session yet | Not run |
@@ -524,9 +526,8 @@ A case is **Failed** when a result or information promised by the flow is missin
 **Interpretation and next steps:** The functions of the backend are well tested, and authorization works on every protected route. The build is **not yet ready for release**, because the system stage is incomplete. The team will, in this order:
 
 1. Retest the security findings (SEC-77) and check encryption (SEC-76): İbrahim Meral and Ali Çetin.
-2. Run the staging smoke tests: İbrahim Meral.
-3. Write and run the Locust tests (PERF, LOAD): Ali Çetin; test chat delivery: Mohammed Alashi.
-4. Test on Android and iOS and hold the usability sessions: Enes Durukan; test push, reconnect, and style: Erinç Özarı.
-5. Merge the fixes of DEF-01–05 and repeat the affected BB cases on the new build; agree on DEF-06 with the customer.
+2. Write and run the Locust tests (PERF, LOAD): Ali Çetin; test chat delivery: Mohammed Alashi.
+3. Test on Android and iOS and hold the usability sessions: Enes Durukan; test push, reconnect, and style: Erinç Özarı.
+4. Repeat the BB cases affected by DEF-01–05 on a build that contains PR 72; agree on DEF-06 with the customer.
 
 These steps are planned before the code freeze on 25 December. The results will be added to Sections 4.1–4.3 in the next version, with new run IDs.

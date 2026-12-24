@@ -1669,20 +1669,20 @@ SEC-76 and SEC-77 are manual and are described in Section 3.1 of the Test Specif
 
 | ID | Test | Run | Status |
 |---|---|---|---|
-| STG-01 | `test_stg_01_the_server_answers_health_and_root` | — | Not run |
-| STG-02 | `test_stg_02_protected_endpoints_refuse_anonymous_callers` | — | Not run |
-| STG-03 | `test_stg_03_login_me_and_refresh` | — | Not run |
-| STG-04 | `test_stg_04_the_venue_catalog_is_seeded_for_the_three_categories` | — | Not run |
-| STG-05 | `test_stg_05_main_flow_post_request_chat_accept_cancel_delete` | — | Not run |
-| STG-06 | `test_stg_06_two_simultaneous_accepts_make_exactly_one_match` | — | Not run |
-| STG-07 | `test_stg_07_two_simultaneous_requests_from_one_member_make_one_request` | — | Not run |
-| STG-08 | `test_stg_08_block_hides_posts_declines_requests_and_unblock_restores_visibility` | — | Not run |
-| STG-09 | `test_stg_09_report_review_and_dismissal_delete_the_evidence` | — | Not run |
-| STG-10 | `test_stg_10_registration_with_a_real_e_mail_code` | — | Not run |
-| STG-11 | `test_stg_11_the_sixth_failed_login_locks_the_account` | — | Not run |
-| STG-12 | `test_stg_12_profile_can_be_read_changed_restored_and_a_member_profile_has_no_address` | — | Not run |
-| STG-13 | `test_stg_13_logout_ends_the_session_of_that_device_only` | — | Not run |
-| STG-14 | `test_stg_14_a_device_token_can_be_registered_and_removed` | — | Not run |
+| STG-01 | `test_stg_01_the_server_answers_health_and_root` | RUN-10 | Passed |
+| STG-02 | `test_stg_02_protected_endpoints_refuse_anonymous_callers` | RUN-10 | Passed |
+| STG-03 | `test_stg_03_login_me_and_refresh` | RUN-10 | Passed |
+| STG-04 | `test_stg_04_the_venue_catalog_is_seeded_for_the_three_categories` | RUN-10 | Passed |
+| STG-05 | `test_stg_05_main_flow_post_request_chat_accept_cancel_delete` | RUN-10 | Passed |
+| STG-06 | `test_stg_06_two_simultaneous_accepts_make_exactly_one_match` | RUN-10 | Passed |
+| STG-07 | `test_stg_07_two_simultaneous_requests_from_one_member_make_one_request` | RUN-10 | Passed |
+| STG-08 | `test_stg_08_block_hides_posts_declines_requests_and_unblock_restores_visibility` | RUN-10 | Passed |
+| STG-09 | `test_stg_09_report_review_and_dismissal_delete_the_evidence` | Manual | Passed |
+| STG-10 | `test_stg_10_registration_with_a_real_e_mail_code` | Manual | Passed |
+| STG-11 | `test_stg_11_the_sixth_failed_login_locks_the_account` | Manual | Passed |
+| STG-12 | `test_stg_12_profile_can_be_read_changed_restored_and_a_member_profile_has_no_address` | RUN-10 | Passed |
+| STG-13 | `test_stg_13_logout_ends_the_session_of_that_device_only` | RUN-10 | Passed |
+| STG-14 | `test_stg_14_a_device_token_can_be_registered_and_removed` | RUN-10 | Passed |
 
 ---
 

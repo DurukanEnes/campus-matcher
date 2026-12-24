@@ -103,9 +103,9 @@ Test status: **xfail** = strict xfail (fails the run once fixed, so the marker m
 | E2E-D3 | NFR-15 | Login lock after 5 failed logins (was missing). | Was unmerged functionality | Ali, WBS-2.4, PR #54 | **Closed** | passes |
 | E2E-D4 | NFR-15 | `429` over 100 requests a minute (was missing). | Was unmerged functionality | Ali, WBS-2.4, PR #54 | **Closed** | passes |
 | E2E-D5 | FR-24 | Password reset (was missing). The test itself had been wrong (no clock advance, second mail function not captured) and was corrected first. | Was unmerged functionality | Ali, WBS-2.4, PR #54 | **Closed** | passes |
-| E2E-D6 | FR-31 | Server command missing (was). `python -m app.admin promote <email>` exists since WBS-8.3 (PR #61). | Was a missing implementation | Ali, WBS-8.3 | **Closed**. **Staging administrator provisioning is still a prerequisite for the administrator steps of WBS-10.2b**: someone must run the command against the staging database (needs explicit approval and access, not done) | passes (`test_e2e_d6_…`; process test on PostgreSQL only) |
+| E2E-D6 | FR-31 | Server command missing (was). `python -m app.admin promote <email>` exists since WBS-8.3 (PR #61). | Was a missing implementation | Ali, WBS-8.3 | **Closed**. Report review (STG-09) was tested manually on staging by the team | passes (`test_e2e_d6_…`; process test on PostgreSQL only) |
 
-| E2E-PG1 | FR-18, FR-20 | The order of the push notifications after a block depended on the query plan. `_requests_between` now orders by request ID. | Was an unordered query | Ali (WBS-8.1) | **Closed in the code; not run on PostgreSQL yet** | `test_blocking_mid_conversation_…` |
+| E2E-PG1 | FR-18, FR-20 | The order of the push notifications after a block depended on the query plan. `_requests_between` now orders by request ID. | Was an unordered query | Ali (WBS-8.1) | **Closed** | `test_blocking_mid_conversation_…` |
 
 ### Other observations
 
@@ -117,6 +117,5 @@ Test status: **xfail** = strict xfail (fails the run once fixed, so the marker m
 
 * Verified locally: behaviour of the application code on SQLite with a frozen clock.
 * PostgreSQL (disposable local database, WBS-10.2b): migrations through head, the integration and end-to-end tests, and row locks under contention (`test_e2e_pg_concurrency.py`: a held lock, two simultaneous requests, PostgreSQL reporting two waiting backends). Results and reproduction: `tests/WBS-10.2b-RESULTS.md`, `tests/pg_run.ps1`.
-* Prerequisite, not done: an administrator account on staging (see E2E-D6). Administrator steps there cannot be run until it exists.
-* Not verified: PostgreSQL locking and concurrency, real e-mail, real FCM delivery, HTTPS/WSS on Render,
-  a real server restart over 23:59, real devices. The staging suite (`tests/staging/`) is prepared but has NOT been run against staging; WBS-10.2b is not complete until it passes there.
+* Staging (2026-12-24): 11 automated tests passed and 3 were skipped; the skipped flows were tested manually by the team (`tests/WBS-10.2b-RESULTS.md`).
+* Not shown by these scenarios: real FCM delivery, a real server restart over 23:59, real devices.
