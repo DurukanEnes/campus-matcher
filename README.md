@@ -14,6 +14,15 @@ BLG411E Software Engineering – 2026-2027 Fall Term
 | Ali Çetin | @ali-cetin-itu | Backend Developer & DevOps Engineer | DevOps Lead |
 | İbrahim Meral | @itu-itis23-merali22 | Backend Developer & QA Engineer | QA Lead |
 
+## Download the App (Android)
+
+[Download the APK of v1.0.0](https://github.com/DurukanEnes/campus-matcher/releases/download/v1.0.0/CampusMatcher-v1.0.0.apk)
+
+1. Open the link on an Android phone and install the file. Android may ask you to allow installs from the browser.
+2. Register with an `@itu.edu.tr` address and enter the code sent by e-mail.
+
+The app uses the backend in the cloud, so no local setup is needed. The first request can take about a minute if the server was idle. Allow notifications when the app asks, so that you hear about new requests and messages.
+
 ## Repository Structure
 
 - `docs/` – Project documents (Charter, Project Plan, Requirements Spec, Requirements Analysis, Design Spec, Test Spec)

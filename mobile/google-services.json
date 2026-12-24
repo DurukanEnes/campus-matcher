@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "127083643310",
+    "project_id": "campusmatcher-f2c30",
+    "storage_bucket": "campusmatcher-f2c30.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:127083643310:android:1062cea511db7ee033883f",
+        "android_client_info": {
+          "package_name": "com.bbf.campusmatcher"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD8HCiDnHfCkqsmrQOznMI-KevFyhVf19s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
