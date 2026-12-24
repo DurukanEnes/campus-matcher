@@ -81,6 +81,24 @@ def test_suspended_account_cannot_log_in(client, make_user):
     assert error_code(response) == "ACCOUNT_SUSPENDED"
 
 
+def test_suspended_login_says_until_when(client, db, make_user):
+    """UC-02 A3: the end of the suspension, or null for a permanent one."""
+    ends = datetime.now(UTC).replace(microsecond=0) + timedelta(days=7)
+    user = make_user(status="SUSPENDED")
+    assert login(client).json()["detail"]["suspended_until"] is None
+
+    user.suspended_until = ends
+    db.commit()
+    answer = login(client).json()["detail"]
+    assert datetime.fromisoformat(answer["suspended_until"]) == ends
+
+
+def test_other_login_errors_have_no_suspension_field(client, make_user):
+    make_user(status="PENDING")
+    assert "suspended_until" not in login(client).json()["detail"]
+    assert "suspended_until" not in login(client, password="wrong-pass1").json()["detail"]
+
+
 def test_suspended_account_with_wrong_password_reveals_nothing(client, make_user):
     make_user(status="SUSPENDED")
     assert error_code(login(client, password="wrong-pass1")) == "INVALID_CREDENTIALS"

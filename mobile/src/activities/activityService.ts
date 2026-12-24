@@ -118,6 +118,9 @@ export function toActivityApiError(error: unknown): ActivityApiError {
   if (status === 401) return activityError("SESSION_EXPIRED");
   const detail = (data as { detail?: unknown } | undefined)?.detail;
   const code = typeof detail === "object" && detail !== null && "code" in detail ? (detail as { code: unknown }).code : undefined;
+  // FR-35: only the API knows which post overlaps, so its message is shown.
+  const message = (detail as { message?: unknown } | undefined)?.message;
+  if (code === "OVERLAPPING_POST" && typeof message === "string" && message) return new ActivityApiError(code, message);
   if (typeof code === "string" && code in errorCopy) return activityError(code as ActivityErrorCode);
   if (status === 429) return activityError("RATE_LIMITED");
   if (status === 404) return activityError("POST_NOT_FOUND");

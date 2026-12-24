@@ -70,6 +70,14 @@ class LoginLocked(AuthError):
         self.retry_after_seconds = max(1, int(retry_after.total_seconds() + 0.999))
 
 
+class AccountSuspended(AuthError):
+    """Carries the end of the suspension (UC-02 A3); None for a permanent one."""
+
+    def __init__(self, suspended_until: datetime | None):
+        super().__init__(*ACCOUNT_SUSPENDED)
+        self.suspended_until = suspended_until
+
+
 class LoginInProgress(AuthError):
     def __init__(self):
         super().__init__(*LOGIN_IN_PROGRESS)
@@ -126,7 +134,7 @@ def _check_status(user: User, now: datetime | None = None) -> None:
     if user.status == PENDING:
         raise AuthError(*EMAIL_NOT_VERIFIED)
     if user.status != ACTIVE:
-        raise AuthError(*ACCOUNT_SUSPENDED)
+        raise AccountSuspended(user.suspended_until and _aware(user.suspended_until))
 
 
 def _issue(db: Session, auth_session: AuthSession, user: User, now: datetime) -> IssuedTokens:

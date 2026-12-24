@@ -24,6 +24,11 @@ import { MenuRow } from "./ProfileScreens";
 type Navigation = NativeStackNavigationProp<RootStackParamList>;
 type MemberRoute = RouteProp<RootStackParamList, "MemberProfile">;
 
+/** UC-11, step 2: shown before a block. */
+const BLOCK_EFFECTS =
+  "You won’t see each other’s posts, and they can’t send you join requests or messages. " +
+  "Pending join requests and a match between you will end, and your chats will be deleted.";
+
 /** Another member's public profile, with the block and report actions (US-12, US-13). */
 export function MemberProfileScreen() {
   const api = useModerationApi();
@@ -49,7 +54,7 @@ function DemoMemberProfileScreen() {
   const confirmBlock = () =>
     Alert.alert(
       `Block ${member.name}?`,
-      "You won’t see each other’s posts, and they can’t send you join requests or messages.",
+      BLOCK_EFFECTS,
       [
         { text: "Cancel", style: "cancel" },
         { text: "Block", style: "destructive", onPress: () => blockMember(member.id) },
@@ -332,7 +337,7 @@ function ApiMemberProfileScreen({ api }: { api: ModerationApi }) {
   const confirmBlock = () =>
     Alert.alert(
       `Block ${profile.name}?`,
-      "You won’t see each other’s posts, and they can’t send you join requests or messages.",
+      BLOCK_EFFECTS,
       [
         { text: "Cancel", style: "cancel" },
         { text: "Block", style: "destructive", onPress: () => void setBlocked(true) },

@@ -315,14 +315,28 @@ describe("reset password screen", () => {
     expect(await screen.findByText("The code is wrong or expired. Use the latest code or request a new one.")).toBeTruthy();
   });
 
-  test("a new password goes back to the login", async () => {
+  test("UC-15: a new password signs the member in and opens Home", async () => {
     const service = await renderReset();
+    await submit("123456", "newpass42");
+
+    await waitFor(() => expect(mockReset).toHaveBeenCalledWith({ index: 0, routes: [{ name: "Home" }] }));
+    expect(screen.getByText(`Signed in as ${DEMO_ACCOUNT.email}`)).toBeTruthy();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect((await service.login(DEMO_ACCOUNT.email, "newpass42")).user.email).toBe(DEMO_ACCOUNT.email);
+  });
+
+  test("when the login after the reset fails, the member logs in with the new password", async () => {
+    const service = createMockAuthService();
+    service.login = jest.fn(async () => {
+      throw new AuthError("NETWORK_ERROR");
+    });
+    await renderReset(service);
     await submit("123456", "newpass42");
 
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith("Login", { email: DEMO_ACCOUNT.email, passwordReset: true }),
     );
-    expect((await service.login(DEMO_ACCOUNT.email, "newpass42")).user.email).toBe(DEMO_ACCOUNT.email);
+    expect(mockReset).not.toHaveBeenCalled();
   });
 
   test("a new code can be requested", async () => {

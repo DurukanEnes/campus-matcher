@@ -223,7 +223,12 @@ describe("blocking (US-12, FR-20, FR-30)", () => {
     expect(await screen.findByText("1 plan")).toBeTruthy();
 
     await fireEvent.press(screen.getByRole("button", { name: "Block Ada Demir" }));
-    expect(alertSpy).toHaveBeenCalledWith("Block Ada Demir?", expect.any(String), expect.any(Array));
+    expect(alertSpy).toHaveBeenCalledWith(
+      "Block Ada Demir?",
+      // UC-11, step 2: the effect on requests, chats, and a match is explained before the block.
+      expect.stringMatching(/join requests.*match.*end.*chats.*deleted/),
+      expect.any(Array),
+    );
     await pressAlertButton("Block");
 
     expect(service.block).toHaveBeenCalledWith("2");

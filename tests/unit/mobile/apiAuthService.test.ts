@@ -126,6 +126,19 @@ describe("verifyEmail and login", () => {
     expect((await caught(service.login("z@itu.edu.tr", "x"))).code).toBe(code);
   });
 
+  test.each([
+    ["2026-12-18T11:00:00Z", "2026-12-18T11:00:00Z"],
+    [null, null],
+    [undefined, undefined],
+  ])("a suspended login keeps the end of the suspension (%s)", async (suspended_until, expected) => {
+    const { post, service } = setup();
+    const error = apiError(403, "ACCOUNT_SUSPENDED");
+    (error.response!.data as { detail: object }).detail = { code: "ACCOUNT_SUSPENDED", message: "x", suspended_until };
+    post.mockRejectedValue(error);
+
+    expect((await caught(service.login("z@itu.edu.tr", "x"))).suspendedUntil).toBe(expected);
+  });
+
   test.each(["INVALID_CODE", "CODE_EXPIRED", "TOO_MANY_ATTEMPTS"])("a %s verification answer keeps its code", async (code) => {
     const { post, service } = setup();
     post.mockRejectedValue(apiError(400, code));

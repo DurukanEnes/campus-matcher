@@ -17,6 +17,7 @@ import {
   type RegistrationInput,
 } from "../auth/validation";
 import { Button, Field, Page, PageHeader, TextAction } from "../components/DesignSystem";
+import { dateTimeLabel } from "../moderation/moderationService";
 import type { RootStackParamList } from "../navigation/types";
 import { colors, radii, spacing, typography } from "../theme/tokens";
 
@@ -61,6 +62,10 @@ export function authErrorMessage(error: unknown): string {
     const minutes = Math.ceil(wait / 60);
     return `Too many failed logins. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, or reset your password.`;
   }
+  if (error.code === "ACCOUNT_SUSPENDED" && error.suspendedUntil) {
+    return `This account is suspended until ${dateTimeLabel(error.suspendedUntil)}. You can log in again after that.`;
+  }
+  if (error.code === "ACCOUNT_SUSPENDED" && error.suspendedUntil === null) return "This account is suspended permanently.";
   if (error.code === "RATE_LIMITED" && wait) return `Too many requests. Wait ${wait} seconds and try again.`;
   return errorMessages[error.code];
 }
@@ -284,11 +289,11 @@ export function ForgotPasswordScreen() {
   );
 }
 
-/** FR-24, step 2: the code and the new password. A reset ends every session (FR-24). */
+/** FR-24, step 2: the code and the new password. A reset ends every session (FR-24), then signs in here (UC-15). */
 export function ResetPasswordScreen() {
   const navigation = useNavigation<Navigation>();
   const { params } = useRoute<RouteProp<RootStackParamList, "ResetPassword">>();
-  const { service } = useAuth();
+  const { service, signIn } = useAuth();
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<{ code?: string; password?: string }>({});
@@ -309,7 +314,13 @@ export function ResetPasswordScreen() {
     setSubmitting(true);
     try {
       await service.confirmPasswordReset(params.email, code.trim(), password);
-      navigation.navigate("Login", { email: params.email, passwordReset: true });
+      try {
+        signIn(await service.login(params.email, password));
+        goHome(navigation);
+      } catch {
+        // The password is changed already, so the member logs in with it.
+        navigation.navigate("Login", { email: params.email, passwordReset: true });
+      }
     } catch (resetError) {
       const failure = errorCode(resetError);
       if (failure === "WEAK_PASSWORD") setErrors({ password: errorMessages[failure] });
@@ -339,7 +350,7 @@ export function ResetPasswordScreen() {
       <Field label="Reset code" value={code} onChangeText={setCode} placeholder="000000" keyboardType="number-pad" code error={errors.code} />
       <Field label="New password" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry error={errors.password} />
       <PasswordHint hidden={Boolean(errors.password)} />
-      <Text style={styles.hint}>You’ll be signed out on every device.</Text>
+      <Text style={styles.hint}>You’ll be signed out on every other device.</Text>
       <FormMessage text={info} tone="info" />
       <FormMessage text={formError} />
       <Button label={submitting ? "Saving…" : "Set new password"} onPress={submit} loading={submitting} />

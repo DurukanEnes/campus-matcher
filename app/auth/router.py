@@ -4,6 +4,7 @@ from app.auth import password_reset, registration, service
 from app.auth.dependencies import CurrentUser, auth_exception
 from app.auth.schemas import (
     ErrorResponse,
+    LoginRefusedResponse,
     LoginRequest,
     PasswordResetConfirm,
     PasswordResetRequest,
@@ -31,7 +32,18 @@ def _token_response(issued: service.IssuedTokens) -> TokenResponse:
 
 
 def _registration_exception(exc: service.AuthError) -> HTTPException:
-    """The error body; a 429 (code limit, login lock) also gets Retry-After."""
+    """The error body; a 429 (code limit, login lock) also gets Retry-After,
+    and ACCOUNT_SUSPENDED the end of the suspension (null: permanent)."""
+    if isinstance(exc, service.AccountSuspended):
+        ends = exc.suspended_until
+        return HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+                "suspended_until": ends.isoformat() if ends else None,
+            },
+        )
     retry_after = getattr(exc, "retry_after_seconds", None)
     if retry_after is not None:
         return HTTPException(
@@ -93,10 +105,15 @@ def resend_code(body: ResendCodeRequest, db: DbSession) -> Response:
 @router.post(
     "/login",
     response_model=TokenResponse,
-    responses={code: {"model": ErrorResponse} for code in (401, 403, 429)},
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": LoginRefusedResponse},
+        429: {"model": ErrorResponse},
+    },
 )
 def login(body: LoginRequest, db: DbSession) -> TokenResponse:
-    """FR-03. 401 INVALID_CREDENTIALS, 403 EMAIL_NOT_VERIFIED or ACCOUNT_SUSPENDED,
+    """FR-03. 401 INVALID_CREDENTIALS, 403 EMAIL_NOT_VERIFIED or ACCOUNT_SUSPENDED
+    (with suspended_until; null for a permanent suspension),
     429 LOGIN_LOCKED with Retry-After after 5 failed logins in 15 minutes (NFR-15);
     429 RATE_LIMITED with Retry-After while another login for the same address is in progress."""
     try:

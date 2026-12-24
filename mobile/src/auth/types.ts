@@ -41,12 +41,15 @@ export class AuthError extends Error {
   readonly code: AuthErrorCode;
   /** Seconds to wait before asking again (CODE_RATE_LIMITED, LOGIN_LOCKED, RATE_LIMITED; from Retry-After). */
   readonly retryAfterSeconds?: number;
+  /** ACCOUNT_SUSPENDED: ISO time of the end, null for a permanent suspension, undefined when not known. */
+  readonly suspendedUntil?: string | null;
 
-  constructor(code: AuthErrorCode, options: { retryAfterSeconds?: number } = {}) {
+  constructor(code: AuthErrorCode, options: { retryAfterSeconds?: number; suspendedUntil?: string | null } = {}) {
     super(code);
     this.name = "AuthError";
     this.code = code;
     this.retryAfterSeconds = options.retryAfterSeconds;
+    this.suspendedUntil = options.suspendedUntil;
   }
 }
 
