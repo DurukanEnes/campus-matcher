@@ -21,7 +21,7 @@ BLG411E Software Engineering – 2026-2027 Fall Term
 1. Open the link on an Android phone and install the file. Android may ask you to allow installs from the browser.
 2. Register with an `@itu.edu.tr` address and enter the code sent by e-mail.
 
-The app uses the backend in the cloud, so no local setup is needed. The first request can take about a minute if the server was idle. Push notifications are not enabled in this build.
+The app uses the backend in the cloud, so no local setup is needed. The first request can take about a minute if the server was idle. Allow notifications when the app asks, so that you hear about new requests and messages.
 
 ## Repository Structure
 

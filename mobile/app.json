@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.bbf.campusmatcher",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#176B4B",
         "foregroundImage": "./assets/android-icon-foreground.png",
