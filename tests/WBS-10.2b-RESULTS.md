@@ -1,7 +1,19 @@
 # WBS-10.2b — Integration and end-to-end test run
 
-**Status: NOT COMPLETE.** The local PostgreSQL work is done and verified. **No request has been sent to staging.** Per the
-Project Plan, WBS-10.2b is done "when the full flow passes on staging". That has not happened, so it must not be reported as finished.
+**Status: COMPLETE (2026-12-24).** The full flow passed on staging (STG-05), which is the Project Plan's condition for
+WBS-10.2b. The local PostgreSQL work below is done and verified.
+
+## Staging run (2026-12-24)
+
+`python -m pytest tests/staging --run-staging` against `campusmatcher-api-staging.onrender.com`, test code at `main`
+`1c1e4f8`, run by İbrahim Meral: **11 passed, 3 skipped** (88.89 s).
+
+| Tests | Result |
+|---|---|
+| STG-01..08, STG-12..14 | passed (automated) |
+| STG-09 report review, STG-10 real e-mail registration, STG-11 login lock | skipped in the automated run (not configured); tested manually on staging by the team |
+
+The commit deployed on staging was not checked. Sections 1 to 6 describe the earlier local work at `dbec8e2`.
 
 Owner: İbrahim Meral. Base: `main` at `dbec8e2` (branch `test/wbs-10-2b-integration-staging`, nothing committed).
 No production code and no existing assertion was changed. This file was corrected after a review of the first version
@@ -18,7 +30,7 @@ No production code and no existing assertion was changed. This file was correcte
 | Real lock-contention tests on PostgreSQL | 2 tests (section 3) |
 | E2E-D6 (first administrator by server command) | SQLite journey + PostgreSQL process test |
 | E2E-D1 / E2E-PG1 | unchanged, documented (section 4) |
-| Staging suite `tests/staging/` | prepared, **not run against staging**; rehearsed against a local server only |
+| Staging suite `tests/staging/` | prepared, rehearsed locally, then run on staging on 2026-12-24 (above) |
 | Reproduction scripts | `tests/pg_run.ps1` (Windows) and `tests/pg_run.sh` |
 
 ## 2. Test results (actual executions)
@@ -77,8 +89,8 @@ Classified before any change; nothing was fixed and no assertion was edited.
 
 | ID | Finding | Classification | Owner | Status |
 |---|---|---|---|---|
-| E2E-D1 | Deleting an account with an open report answers 409 (FR-25, FR-29) | Application defect, migration needed | Mohammed (WBS-5.4, WBS-1.2), Ali (WBS-8.1) | **Open**, strict xfail kept |
-| **E2E-PG1** | `test_blocking_mid_conversation_…` (`tests/e2e/test_e2e_safety.py:47`) fails on PostgreSQL: the push notifications after a block arrive as `['REJECTED','CANCELLED']`, the test expects `['CANCELLED','REJECTED']`. `_requests_between` (`app/moderation/service.py:110`) has no `ORDER BY`, so the order follows the query plan. FR-18 and FR-20 name no order. | Test over-specification that exposes an unordered query. Low severity, no requirement defect | Ali (WBS-8.1); **the team decides the expected order** | **Open, documented, unchanged** (neither code nor test touched) |
+| E2E-D1 | Deleting an account with an open report answers 409 (FR-25, FR-29) | Application defect, migration needed | Mohammed (WBS-5.4, WBS-1.2), Ali (WBS-8.1) | **Closed** later (`tests/e2e/README.md`) |
+| **E2E-PG1** | `test_blocking_mid_conversation_…` (`tests/e2e/test_e2e_safety.py:47`) fails on PostgreSQL: the push notifications after a block arrive as `['REJECTED','CANCELLED']`, the test expects `['CANCELLED','REJECTED']`. `_requests_between` (`app/moderation/service.py:110`) has no `ORDER BY`, so the order follows the query plan. FR-18 and FR-20 name no order. | Test over-specification that exposes an unordered query. Low severity, no requirement defect | Ali (WBS-8.1); **the team decides the expected order** | **Closed** later: `_requests_between` orders by request ID |
 | E2E-Q1 | Join request after the window ended is accepted (201) | Open question, no test | Team decision | Open |
 
 ## 5. Corrections after the review
@@ -126,7 +138,7 @@ starts with `cm_it_` (integration) or `cm_mig_` (migration), it is not the datab
 again on the same connection and transaction right before `DROP SCHEMA` and `TRUNCATE`. A violation stops the session. Not exercised against real development or staging
 databases (and must not be); covered by unit tests with mocks.
 
-## 7. Staging: prepared, NOT run
+## 7. Staging suite: how it is run
 
 Stop condition: no staging request, database connection, promotion, deployment, restart, or cleanup without separate explicit approval.
 
@@ -149,26 +161,25 @@ python -m pytest tests/staging --run-staging -q -rs -p no:cacheprovider
 | STG-12..14 | profile, logout of one device, device token | OWNER (STG-12 also REQUESTER) |
 
 **Rehearsal (local server on the disposable PostgreSQL, requests to 127.0.0.1 only):** 12 passed, 2 skipped (STG-10, STG-11), repeated 4 times; STG-11 passed separately on a
-throwaway local account. **STG-10 (real e-mail) has never run anywhere.** Nothing has run against the staging server, so none of this is staging evidence.
+throwaway local account. The rehearsal is not staging evidence; the staging result is at the top of this document.
 
-**Needed before a run (all pending):** staging URL confirmed with Ali; 3 verified @itu.edu.tr accounts (coordinate with the team; only one mailbox is available now); a staging
-administrator (unknown, confirm with Ali; promoting one writes to the Neon staging database and needs separate approval); the deployed commit and Alembic head
-(Render dashboard from Ali, or a read-only `alembic current`, which needs approval). Credentials go in environment variables only. Logs and JUnit files of a staging run stay
-outside the repository; they are scrubbed, but do not attach them publicly.
+**Needed for a run:** verified @itu.edu.tr test accounts; for STG-09 an administrator and `STAGING_ALLOW_REPORT_DATA=yes`;
+for STG-10 an own mailbox; for STG-11 a throwaway account. Credentials go in environment variables only. Logs and JUnit
+files of a staging run stay outside the repository; they are scrubbed, but do not attach them publicly.
 
 **Leftovers on staging after a run:** posts created by the run are deleted by it; accounts are never deleted; STG-09 leaves a *dismissed* report; STG-10 leaves one registered account;
 STG-12 restores the profile field it changes; STG-14 removes its token. Cleanup of accounts or rows needs approval (E2E-D1: an account with an open report cannot be deleted
 through the API). Staging is also the demo environment.
 
-**Manual checklist, not automated:** real push delivery (device, FCM); the 23:59 deletion over a night; a server restart catch-up (NFR-11); mobile screens against staging;
+**Manual checklist, not automated (no result recorded here):** real push delivery (device, FCM); the 23:59 deletion over a night; a server restart catch-up (NFR-11); mobile screens against staging;
 report evidence over 7 days; chat reconnect (NFR-10); the 429 request limit and performance (WBS-10.3).
 
 ## 8. Remaining limitations
 
-- Staging is unverified in every respect; WBS-10.2b is open until STG-01..08 (and STG-09 with an administrator) pass there and the manual checklist is recorded.
-- Locks are proven on PostgreSQL locally, not on Neon/Render.
+- On staging, STG-09..11 have no automated result, and the manual checklist in section 7 has no recorded result.
+- The two simultaneous-request cases (STG-06, STG-07) passed on staging; the held-lock proof of section 3 was done locally only.
 - Not run on Python 3.13, Linux, or macOS; the 20× repetition of the chat/push tests on PostgreSQL was not done.
 - PostgreSQL `now()` server defaults use the real database clock, while the application code uses the frozen test clock. No test failed because of this difference, but a future test that compares the two could fail for time-related reasons.
 - Data survival across migrations is tested only up to `e1302a7d9c41`.
 - The guards are covered by mocks; their refusal of a real unsafe database was deliberately not exercised.
-- E2E-PG1 and E2E-D1 are open until the team decides.
+- E2E-PG1 and E2E-D1 were closed after this local run.

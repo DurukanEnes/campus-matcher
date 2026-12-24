@@ -2,7 +2,7 @@
 
 **WBS:** 10.1 — Test Strategy and Test-First Setup  
 **QA Lead:** İbrahim Meral  
-**Status:** Initial Implementation
+**Status:** Updated 2026-12-24
 
 ## 1. Purpose
 
@@ -79,26 +79,15 @@ npm test -- --coverage --runInBand --watch=false
 
 The Jest configuration includes all mobile source files in coverage collection, including files without tests. Coverage reports are generated in the project-level `coverage/mobile/` directory and are excluded from version control.
 
-Backend coverage will be configured after the FastAPI scaffold becomes available.
+Backend coverage is generated from the project root (needs `pytest-cov`):
 
-**Mobile test baseline (November 6, 2026):**
+```bash
+python -m pytest --cov=app --cov-report=term
+```
 
-- Test suites: 3 passed
-- Tests: 4 passed
-- Overall statement coverage: 100%
-- Overall line coverage: 100%
-- Scope: `HomeScreen.tsx`, `client.ts`, and `AppNavigator.tsx`
+**Line coverage (Test Specification v1.0, `main` at `fa2d741`, 2026-12-23):** backend 94.9%, mobile 94.3%.
 
-The current automated tests verify:
-
-- HomeScreen renders the application name correctly.
-- API client uses the configured base URL or the default fallback.
-- API client timeout is set to 10 seconds.
-- AppNavigator renders the Home screen through mocked navigation components.
-
-The current coverage results apply only to the existing mobile source files. They do not demonstrate complete application functionality or guarantee the absence of defects.
-
-Coverage targets and mandatory acceptance thresholds will be finalized with the team.
+NFR-14 requires at least 70% backend coverage. CI does not report coverage yet.
 
 ## 6. Pull Request Quality Checks
 
@@ -120,28 +109,18 @@ The DevOps Lead manages CI/CD workflows in coordination with QA.
 
 Developer-level test ownership and mandatory testing policies are pending team approval.
 
-## 8. Current Setup Status
+## 8. Current Status (2026-12-24)
 
 | Item | Status |
 |---|---|
-| Jest configuration | Configured and verified |
-| Mobile unit tests | 4 tests passing |
-| Mobile coverage reporting | Configured and verified |
-| Backend Pytest setup | Pending backend scaffold |
-| CI test integration | Pending coordination with DevOps |
-| Complete integration and E2E tests | Scheduled for later WBS activities |
+| Backend tests (SQLite, `main` at `1c1e4f8`) | 672 passed, 32 skipped (PostgreSQL-only and staging tests) |
+| Mobile tests (`main` at `1c1e4f8`) | 456 passed in 32 suites |
+| Lint (Ruff) | Passed |
+| CI test integration | Configured (GitHub Actions: lint, type check, tests, Docker health check) |
+| Staging tests | 11 automated passed, 3 skipped and tested manually by the team |
 
 ## 9. Known Limitations and Next Steps
 
-The current test suite covers the initial mobile scaffold only. The navigation test uses mocked navigation components and does not verify actual screen transitions. The API client tests verify configuration but do not perform HTTP requests.
-
-As new features are implemented, additional automated tests will be introduced to verify their behavior.
-
-Next steps:
-
-- Integrate Pytest after the FastAPI backend scaffold becomes available.
-- Coordinate test execution and coverage reporting with the DevOps Lead.
-- Finalize developer test ownership and Pull Request testing requirements after the team meeting.
-- Expand mobile unit and component tests as new screens are developed.
-- Implement integration, security, performance, and end-to-end tests according to the project schedule.
-- Review and update coverage results throughout development.
+- Performance and load tests are not written yet.
+- The security retest is pending (`tests/security/SECURITY_REPORT.md`).
+- CI does not report coverage.
